@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "archive"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "archive-core",
  "eframe",
@@ -281,7 +281,7 @@ dependencies = [
 
 [[package]]
 name = "archive-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "archive-core",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "archive-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bzip2",
  "flate2",
@@ -3035,14 +3035,16 @@ dependencies = [
 
 [[package]]
 name = "rust-core-error"
-version = "0.1.0"
+version = "0.1.1"
+source = "git+https://github.com/wiederda/rust-core.git?rev=a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b#a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "rust-core-filesystem"
-version = "0.1.0"
+version = "0.1.1"
+source = "git+https://github.com/wiederda/rust-core.git?rev=a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b#a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b"
 dependencies = [
  "rust-core-error",
  "tempfile",
@@ -3051,7 +3053,8 @@ dependencies = [
 
 [[package]]
 name = "rust-core-platform"
-version = "0.1.0"
+version = "0.1.1"
+source = "git+https://github.com/wiederda/rust-core.git?rev=a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b#a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b"
 dependencies = [
  "dirs",
  "rust-core-error",

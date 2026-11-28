@@ -27,4 +27,3 @@ eframe = "0.33"
 rfd = "0.15"
 rust-core-filesystem = { git = "https://github.com/wiederda/rust-core.git", rev = "a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b" }
 rust-core-platform = { git = "https://github.com/wiederda/rust-core.git", rev = "a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b" }
-
