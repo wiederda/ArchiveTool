@@ -10,6 +10,8 @@ pub enum ArchiveFormat {
     TarXz,
     TarZstd,
     TarLz4,
+    Cpio,
+    Cab,
 }
 
 /// Kompression einer TAR-Datei.
@@ -45,6 +47,16 @@ impl ArchiveFormat {
             return Ok(Self::SevenZip);
         }
 
+        // CPIO "newc" (SVR4) und die Variante mit Prüfsumme.
+        if count >= 6 && (&signature[..6] == b"070701" || &signature[..6] == b"070702") {
+            return Ok(Self::Cpio);
+        }
+
+        // Windows Cabinet.
+        if count >= 4 && &signature[..4] == b"MSCF" {
+            return Ok(Self::Cab);
+        }
+
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -68,6 +80,15 @@ impl ArchiveFormat {
         }
         if name.ends_with(".tar.lz4") || name.ends_with(".tlz4") {
             return Ok(Self::TarLz4);
+        }
+
+        // Endungen als Rückfallebene für CPIO-Altformate und leere Archive.
+        if name.ends_with(".cpio") {
+            return Ok(Self::Cpio);
+        }
+
+        if name.ends_with(".cab") {
+            return Ok(Self::Cab);
         }
 
         if count >= 262 && &signature[257..262] == b"ustar" {
@@ -102,6 +123,8 @@ impl ArchiveFormat {
                 | Self::TarXz
                 | Self::TarZstd
                 | Self::TarLz4
+                | Self::Cpio
+                | Self::Cab
         )
     }
 
@@ -114,7 +137,7 @@ impl ArchiveFormat {
             Self::TarXz => Some(TarCompression::Xz),
             Self::TarZstd => Some(TarCompression::Zstd),
             Self::TarLz4 => Some(TarCompression::Lz4),
-            Self::Zip | Self::SevenZip => None,
+            Self::Zip | Self::SevenZip | Self::Cpio | Self::Cab => None,
         }
     }
 }
@@ -130,6 +153,8 @@ impl std::fmt::Display for ArchiveFormat {
             Self::TarXz => formatter.write_str("TAR.XZ"),
             Self::TarZstd => formatter.write_str("TAR.ZST"),
             Self::TarLz4 => formatter.write_str("TAR.LZ4"),
+            Self::Cpio => formatter.write_str("CPIO"),
+            Self::Cab => formatter.write_str("CAB"),
         }
     }
 }

@@ -20,6 +20,10 @@ pub enum ArchiveError {
     UnsupportedOperation(String),
     #[error("Archivprüfung fehlgeschlagen: {0}")]
     Verification(String),
+    #[error("Passwort erforderlich: {0} ist verschlüsselt")]
+    PasswordRequired(String),
+    #[error("Passwort falsch oder ungültig: {0}")]
+    WrongPassword(String),
     #[error("Ungültiger Zielpfad: {0}")]
     InvalidPath(PathBuf),
 }

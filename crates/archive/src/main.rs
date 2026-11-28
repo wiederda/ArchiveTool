@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -12,6 +11,9 @@ use archive_core::{
     replace_entry_in_zip, test_archive,
 };
 use eframe::egui;
+use rust_core_filesystem::size_format::format_bytes_compact;
+use rust_core_filesystem::temp::create_temp_dir;
+use rust_core_platform::os_functions::open_file;
 
 /// Office-Akzentfarbe.
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(0x0F, 0x6C, 0xBD);
@@ -150,6 +152,37 @@ struct ReportWindow {
     details: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CreateFormat {
+    #[default]
+    Zip,
+    SevenZip,
+}
+
+impl CreateFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Zip => "zip",
+            Self::SevenZip => "7z",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Zip => "ZIP",
+            Self::SevenZip => "7Z",
+        }
+    }
+}
+
+#[derive(Default)]
+struct CreateArchiveWindow {
+    format: CreateFormat,
+    inputs: Vec<PathBuf>,
+    output: String,
+    error: Option<String>,
+}
+
 struct EditSession {
     archive_path: PathBuf,
     entry_name: String,
@@ -181,6 +214,7 @@ struct ArchiveApp {
     edit_session: Option<EditSession>,
     confirm_close_edit: bool,
     allow_close: bool,
+    create_archive_window: Option<CreateArchiveWindow>,
 }
 
 impl Default for ArchiveApp {
@@ -206,6 +240,7 @@ impl Default for ArchiveApp {
             edit_session: None,
             confirm_close_edit: false,
             allow_close: false,
+            create_archive_window: None,
         }
     }
 }
@@ -245,7 +280,7 @@ impl ArchiveApp {
                 "Archive",
                 &[
                     "zip", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "tzst",
-                    "lz4", "tlz4",
+                    "lz4", "tlz4", "cpio", "cab",
                 ],
             )
             .pick_file()
@@ -261,7 +296,7 @@ impl ArchiveApp {
 
         // Archive werden geöffnet; normale Dateien und Ordner werden in das
         // aktuell geöffnete ZIP übernommen. Die Erkennung erfolgt über Inhalt
-        // und Endung, damit auch TAR- und TAR.GZ-Archive funktionieren.
+        // und Endung, damit auch TAR-, CPIO- und CAB-Archive funktionieren.
         let archives: Vec<_> = files
             .iter()
             .filter(|path| ArchiveFormat::detect(path).is_ok())
@@ -281,36 +316,170 @@ impl ArchiveApp {
         }
     }
 
-    fn create_archive(&mut self) {
+    fn open_create_archive_window(&mut self) {
         if self.edit_session.is_some() {
             self.status = "Bitte zuerst die offene Bearbeitung übernehmen oder verwerfen.".into();
             return;
         }
-        let Some(inputs) = rfd::FileDialog::new().pick_files() else {
+        self.create_archive_window = Some(CreateArchiveWindow {
+            output: "archiv.zip".into(),
+            ..Default::default()
+        });
+    }
+
+    fn add_create_inputs(&mut self, paths: Vec<PathBuf>) {
+        let Some(window) = self.create_archive_window.as_mut() else {
             return;
         };
-        if inputs.is_empty() {
+        for path in paths {
+            if !window.inputs.contains(&path) {
+                window.inputs.push(path);
+            }
+        }
+        window.error = None;
+    }
+
+    fn create_archive_window(&mut self, ctx: &egui::Context) {
+        if self.create_archive_window.is_none() {
             return;
         }
 
-        let Some(output) = rfd::FileDialog::new()
-            .add_filter("ZIP-Archiv", &["zip"])
-            .add_filter("7z-Archiv", &["7z"])
-            .set_file_name("archiv.zip")
-            .save_file()
-        else {
-            return;
-        };
+        let mut close = false;
+        let mut add_files = false;
+        let mut add_folder = false;
+        let mut choose_output = false;
+        let mut remove_index = None;
+        let mut create = false;
 
-        let creation = match output.extension().and_then(|extension| extension.to_str()) {
-            Some(extension) if extension.eq_ignore_ascii_case("7z") => create_7z(&output, &inputs),
-            Some(extension) if extension.eq_ignore_ascii_case("zip") => {
-                create_zip(&output, &inputs)
+        egui::Window::new("Neues Archiv erstellen")
+            .id(egui::Id::new("create_archive_window"))
+            .collapsible(false)
+            .resizable(true)
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                let window = self.create_archive_window.as_mut().unwrap();
+                ui.label(egui::RichText::new("Archivformat").strong());
+                ui.horizontal(|ui| {
+                    if ui.selectable_value(&mut window.format, CreateFormat::Zip, "ZIP").clicked() {
+                        update_create_extension(window);
+                    }
+                    if ui.selectable_value(&mut window.format, CreateFormat::SevenZip, "7Z").clicked() {
+                        update_create_extension(window);
+                    }
+                });
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Quelldateien und Ordner").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Ordner hinzufügen …").clicked() { add_folder = true; }
+                        if ui.button("Dateien hinzufügen …").clicked() { add_files = true; }
+                    });
+                });
+
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    if window.inputs.is_empty() {
+                        ui.label(egui::RichText::new("Noch keine Dateien oder Ordner ausgewählt.").weak());
+                    } else {
+                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                            for (index, path) in window.inputs.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    let glyph = if path.is_dir() { "📁" } else { "📄" };
+                                    ui.label(glyph);
+                                    let name = path.file_name()
+                                        .map(|name| name.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| path.display().to_string());
+                                    ui.label(name);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.small_button("Entfernen").clicked() { remove_index = Some(index); }
+                                    });
+                                });
+                                ui.label(egui::RichText::new(path.display().to_string()).weak().small());
+                            }
+                        });
+                    }
+                });
+
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new("Zielarchiv").strong());
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut window.output).desired_width(f32::INFINITY));
+                    if ui.button("Durchsuchen …").clicked() { choose_output = true; }
+                });
+
+                if let Some(error) = &window.error {
+                    ui.add_space(6.0);
+                    ui.colored_label(egui::Color32::from_rgb(0xC4, 0x2B, 0x1C), error);
+                }
+
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if filled_button(ui, "Archiv erstellen", ACCENT).clicked() { create = true; }
+                    if ui.button("Abbrechen").clicked() { close = true; }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(format!("Format: {}", window.format.label())).weak().small());
+                    });
+                });
+            });
+
+        if add_files {
+            if let Some(paths) = rfd::FileDialog::new().pick_files() { self.add_create_inputs(paths); }
+        }
+        if add_folder {
+            if let Some(path) = rfd::FileDialog::new().pick_folder() { self.add_create_inputs(vec![path]); }
+        }
+        if choose_output {
+            let format = self.create_archive_window.as_ref().unwrap().format;
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter(format!("{}-Archiv", format.label()), &[format.extension()])
+                .set_file_name(format!("archiv.{}", format.extension()))
+                .save_file()
+            {
+                if let Some(window) = self.create_archive_window.as_mut() {
+                    window.output = path.display().to_string();
+                }
             }
-            _ => {
-                self.status = "Bitte als .zip- oder .7z-Datei speichern.".into();
-                return;
+        }
+        if let Some(index) = remove_index {
+            if let Some(window) = self.create_archive_window.as_mut() {
+                if index < window.inputs.len() { window.inputs.remove(index); }
             }
+        }
+        if create { self.perform_create_archive(); }
+        if close { self.create_archive_window = None; }
+    }
+
+    fn perform_create_archive(&mut self) {
+        let Some(window) = self.create_archive_window.as_ref() else { return; };
+        let inputs = window.inputs.clone();
+        let format = window.format;
+        let mut output = PathBuf::from(window.output.trim());
+
+        let error = if inputs.is_empty() {
+            Some("Bitte mindestens eine Datei oder einen Ordner hinzufügen.".to_string())
+        } else if window.output.trim().is_empty() {
+            Some("Bitte einen Zielpfad für das Archiv angeben.".to_string())
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            self.create_archive_window.as_mut().unwrap().error = Some(error);
+            return;
+        }
+
+        let expected_extension = format.extension();
+        if output.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z")) {
+            output.set_extension(expected_extension);
+        } else if output.extension().is_none() {
+            output.set_extension(expected_extension);
+        } else {
+            self.create_archive_window.as_mut().unwrap().error = Some(format!("Der Dateiname muss auf .{expected_extension} enden."));
+            return;
+        }
+
+        let creation = match format {
+            CreateFormat::Zip => create_zip(&output, &inputs),
+            CreateFormat::SevenZip => create_7z(&output, &inputs),
         };
 
         match creation {
@@ -322,13 +491,16 @@ impl ArchiveApp {
                     self.anchor = None;
                     self.search.clear();
                     self.status = format!("Archiv erstellt: {}", output.display());
+                    self.create_archive_window = None;
                 }
                 Err(error) => {
-                    self.status =
-                        format!("Archiv erstellt, konnte aber nicht geöffnet werden: {error}")
+                    self.status = format!("Archiv erstellt, konnte aber nicht geöffnet werden: {error}");
+                    self.create_archive_window = None;
                 }
             },
-            Err(error) => self.status = format!("Archiv konnte nicht erstellt werden: {error}"),
+            Err(error) => {
+                self.create_archive_window.as_mut().unwrap().error = Some(format!("Archiv konnte nicht erstellt werden: {error}"));
+            }
         }
     }
 
@@ -661,26 +833,22 @@ impl ArchiveApp {
         }
         let entry_name = entry.name.clone();
 
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default();
-        let temp_dir =
-            std::env::temp_dir().join(format!("archivetool-edit-{}-{unique}", std::process::id()));
-        let result = (|| -> Result<PathBuf, String> {
-            std::fs::create_dir_all(&temp_dir).map_err(|error| error.to_string())?;
+        let result = (|| -> Result<(PathBuf, PathBuf), String> {
+            let temp_dir = PathBuf::from(
+                create_temp_dir("archivetool-edit-").map_err(|error| error.to_string())?,
+            );
             extract_entry(&archive, &entry_name, &temp_dir).map_err(|error| error.to_string())?;
             let relative = PathBuf::from(entry_name.replace('\\', "/"));
             let file_path = temp_dir.join(relative);
             if !file_path.is_file() {
                 return Err("Der extrahierte Eintrag ist keine Datei.".into());
             }
-            open_with_default_editor(&file_path).map_err(|error| error.to_string())?;
-            Ok(file_path)
+            open_file(&file_path.to_string_lossy()).map_err(|error| error.to_string())?;
+            Ok((temp_dir, file_path))
         })();
 
         match result {
-            Ok(file_path) => {
+            Ok((temp_dir, file_path)) => {
                 let metadata = std::fs::metadata(&file_path).ok();
                 self.edit_session = Some(EditSession {
                     archive_path: archive,
@@ -789,17 +957,19 @@ impl ArchiveApp {
     }
 
     fn ribbon(&mut self, ctx: &egui::Context) {
-        let (background, border, muted) = if self.dark_mode {
+        let (background, border, muted, group_fill) = if self.dark_mode {
             (
                 egui::Color32::from_rgb(0x23, 0x25, 0x2A),
                 egui::Color32::from_rgb(0x36, 0x39, 0x40),
                 egui::Color32::from_rgb(0x9A, 0xA0, 0xAB),
+                egui::Color32::from_rgb(0x2E, 0x31, 0x38),
             )
         } else {
             (
                 egui::Color32::from_rgb(0xF7, 0xF8, 0xFA),
                 egui::Color32::from_rgb(0xE1, 0xE4, 0xEA),
                 egui::Color32::from_rgb(0x5E, 0x66, 0x72),
+                egui::Color32::from_rgb(0xF0, 0xF2, 0xF6),
             )
         };
 
@@ -816,12 +986,13 @@ impl ArchiveApp {
                     .stroke(egui::Stroke::new(1.0_f32, border)),
             )
             .show(ctx, |ui| {
-                // Flaches Ribbon: Schaltflächen bleiben bis zum Hover transparent.
+                // Flaches Toolbar: Schaltflächen bleiben bis zum Hover transparent,
+                // auch im deaktivierten Zustand.
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                ui.visuals_mut().widgets.noninteractive.weak_bg_fill = egui::Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                ui.visuals_mut().widgets.hovered.weak_bg_fill = ACCENT.gamma_multiply(0.16);
-                ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
-                ui.visuals_mut().widgets.active.weak_bg_fill = ACCENT.gamma_multiply(0.24);
+                ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
+                ui.visuals_mut().disabled_alpha = 0.85;
 
                 ui.horizontal(|ui| {
                     let (logo, _) =
@@ -865,18 +1036,32 @@ impl ArchiveApp {
                         {
                             self.dark_mode = !self.dark_mode;
                         }
-                        ui.add_space(6.0);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.search)
-                                .hint_text("Suchen …")
-                                .desired_width(240.0),
-                        );
-                        ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new(self.icons.glyph(ICON_SEARCH, "⌕"))
-                                .font(self.icons.font(13.0))
-                                .color(muted),
-                        );
+                        ui.add_space(8.0);
+                        egui::Frame::new()
+                            .fill(group_fill)
+                            .corner_radius(egui::CornerRadius::same(15))
+                            .inner_margin(egui::Margin {
+                                left: 11,
+                                right: 8,
+                                top: 3,
+                                bottom: 3,
+                            })
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(self.icons.glyph(ICON_SEARCH, "⌕"))
+                                            .font(self.icons.font(13.0))
+                                            .color(muted),
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.search)
+                                            .frame(false)
+                                            .hint_text("Im Archiv suchen …")
+                                            .desired_width(210.0),
+                                    );
+                                });
+                            });
                     });
                 });
 
@@ -887,33 +1072,41 @@ impl ArchiveApp {
                 let single_selection = self.selection.len() == 1;
 
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ribbon_group(ui, "Datei", |ui| {
-                        if ribbon_button(ui, &self.icons, ICON_OPEN, "📂", "Öffnen", true).clicked()
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.spacing_mut().item_spacing.y = 6.0;
+
+                    toolbar_group(ui, group_fill, border, |ui| {
+                        if toolbar_button(ui, &self.icons, ICON_OPEN, "📂", "Öffnen", true)
+                            .clicked()
                         {
                             self.open_archive();
                         }
-                        if ribbon_button(ui, &self.icons, ICON_CREATE, "＋", "Erstellen", true)
+                        if toolbar_button(ui, &self.icons, ICON_CREATE, "＋", "Erstellen", true)
                             .clicked()
                         {
-                            self.create_archive();
+                            self.open_create_archive_window();
                         }
                     });
 
-                    ribbon_divider(ui);
-
-                    ribbon_group(ui, "Bearbeiten", |ui| {
-                        if ribbon_button(ui, &self.icons, ICON_FILE, "📄", "Dateien", archive_open)
-                            .clicked()
+                    toolbar_group(ui, group_fill, border, |ui| {
+                        if toolbar_button(
+                            ui,
+                            &self.icons,
+                            ICON_FILE,
+                            "📄",
+                            "Datei hinzufügen",
+                            archive_open,
+                        )
+                        .clicked()
                         {
                             self.add_files();
                         }
-                        if ribbon_button(ui, &self.icons, ICON_ADD, "＋", "Ordner", archive_open)
+                        if toolbar_button(ui, &self.icons, ICON_ADD, "＋", "Ordner", archive_open)
                             .clicked()
                         {
                             self.add_folder();
                         }
-                        if ribbon_button(
+                        if toolbar_button(
                             ui,
                             &self.icons,
                             ICON_EXTRACT,
@@ -925,7 +1118,7 @@ impl ArchiveApp {
                         {
                             self.extract_selected();
                         }
-                        if ribbon_button(
+                        if toolbar_button(
                             ui,
                             &self.icons,
                             ICON_FILE,
@@ -937,7 +1130,7 @@ impl ArchiveApp {
                         {
                             self.begin_external_edit();
                         }
-                        if ribbon_button(
+                        if toolbar_button(
                             ui,
                             &self.icons,
                             ICON_RENAME,
@@ -949,7 +1142,7 @@ impl ArchiveApp {
                         {
                             self.begin_rename();
                         }
-                        if ribbon_button(
+                        if toolbar_button(
                             ui,
                             &self.icons,
                             ICON_DELETE,
@@ -963,15 +1156,13 @@ impl ArchiveApp {
                         }
                     });
 
-                    ribbon_divider(ui);
-
-                    ribbon_group(ui, "Prüfen", |ui| {
-                        if ribbon_button(ui, &self.icons, ICON_TEST, "✓", "Testen", archive_open)
+                    toolbar_group(ui, group_fill, border, |ui| {
+                        if toolbar_button(ui, &self.icons, ICON_TEST, "✓", "Testen", archive_open)
                             .clicked()
                         {
                             self.run_test();
                         }
-                        if ribbon_button(
+                        if toolbar_button(
                             ui,
                             &self.icons,
                             ICON_PROPERTIES,
@@ -982,28 +1173,6 @@ impl ArchiveApp {
                         .clicked()
                         {
                             self.show_properties = true;
-                        }
-                    });
-
-                    ribbon_divider(ui);
-
-                    ribbon_group(ui, "Ansicht", |ui| {
-                        let (theme_icon, theme_fallback) = if self.dark_mode {
-                            (ICON_MOON, "☾")
-                        } else {
-                            (ICON_THEME, "☀")
-                        };
-                        if ribbon_button(
-                            ui,
-                            &self.icons,
-                            theme_icon,
-                            theme_fallback,
-                            "Design",
-                            true,
-                        )
-                        .clicked()
-                        {
-                            self.dark_mode = !self.dark_mode;
                         }
                     });
                 });
@@ -1041,7 +1210,7 @@ impl ArchiveApp {
                     ui.label(format!("{} Einträge", self.entries.len()));
                     ui.add_space(10.0);
                     ui.label(egui::RichText::new("GESAMTGRÖSSE").size(10.0).weak());
-                    ui.label(format_bytes(self.total_size()));
+                    ui.label(format_bytes_compact(self.total_size()));
 
                     if !self.selection.is_empty() {
                         ui.add_space(12.0);
@@ -1049,7 +1218,7 @@ impl ArchiveApp {
                         ui.label(format!(
                             "{} Einträge · {}",
                             self.selection.len(),
-                            format_bytes(self.selection_size())
+                            format_bytes_compact(self.selection_size())
                         ));
                     }
                 } else {
@@ -1113,16 +1282,16 @@ impl ArchiveApp {
                     ui.add_space(6.0);
                     ui.heading(egui::RichText::new("Kein Archiv geöffnet").size(24.0));
                     ui.add_space(6.0);
-                    ui.label("Öffne ein ZIP-, 7z-, TAR- oder TAR.GZ-Archiv, um dessen Inhalt anzuzeigen.");
+                    ui.label("Öffne ein ZIP-, 7z-, TAR-, CPIO- oder CAB-Archiv, um dessen Inhalt anzuzeigen.");
                     ui.add_space(18.0);
                     if inline_button(ui, &self.icons, ICON_OPEN, "📂", "Archiv öffnen").clicked()
                     {
                         self.open_archive();
                     }
                     ui.add_space(6.0);
-                    if inline_button(ui, &self.icons, ICON_CREATE, "＋", "ZIP erstellen").clicked()
+                    if inline_button(ui, &self.icons, ICON_CREATE, "＋", "Neues Archiv erstellen").clicked()
                     {
-                        self.create_archive();
+                        self.open_create_archive_window();
                     }
                 });
                 return;
@@ -1273,11 +1442,11 @@ impl ArchiveApp {
                                             };
                                             clicked = Some((index, kind));
                                         }
-                                        ui.label(format_bytes(entry.size));
+                                        ui.label(format_bytes_compact(entry.size));
                                         ui.label(
                                             entry
                                                 .compressed_size
-                                                .map(format_bytes)
+                                                .map(format_bytes_compact)
                                                 .unwrap_or_else(|| "–".to_string()),
                                         );
                                         ui.label(if entry.is_directory {
@@ -1368,11 +1537,9 @@ impl ArchiveApp {
                 );
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    let delete = egui::Button::new(
-                        egui::RichText::new("Löschen").color(egui::Color32::WHITE),
-                    )
-                    .fill(egui::Color32::from_rgb(0xC4, 0x2B, 0x1C));
-                    if ui.add(delete).clicked() {
+                    if filled_button(ui, "Löschen", egui::Color32::from_rgb(0xC4, 0x2B, 0x1C))
+                        .clicked()
+                    {
                         confirmed = true;
                     }
                     if ui.button("Abbrechen").clicked() {
@@ -1434,11 +1601,7 @@ impl ArchiveApp {
                 );
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    let rename = egui::Button::new(
-                        egui::RichText::new("Umbenennen").color(egui::Color32::WHITE),
-                    )
-                    .fill(ACCENT);
-                    if ui.add(rename).clicked() {
+                    if filled_button(ui, "Umbenennen", ACCENT).clicked() {
                         confirmed = true;
                     }
                     if ui.button("Abbrechen").clicked() {
@@ -1464,14 +1627,17 @@ impl ArchiveApp {
         if let Some(path) = &self.archive_path {
             rows.push(("Pfad".into(), path.display().to_string()));
             if let Ok(metadata) = std::fs::metadata(path) {
-                rows.push(("Dateigröße".into(), format_bytes(metadata.len())));
+                rows.push(("Dateigröße".into(), format_bytes_compact(metadata.len())));
             }
             if let Ok(format) = ArchiveFormat::detect(path) {
                 rows.push(("Format".into(), format.to_string()));
             }
         }
         rows.push(("Einträge".into(), self.entries.len().to_string()));
-        rows.push(("Gesamtgröße".into(), format_bytes(self.total_size())));
+        rows.push((
+            "Gesamtgröße".into(),
+            format_bytes_compact(self.total_size()),
+        ));
         let compressed: u64 = self
             .entries
             .iter()
@@ -1484,7 +1650,7 @@ impl ArchiveApp {
         rows.push((
             "Komprimiert".into(),
             if has_compressed {
-                format_bytes(compressed)
+                format_bytes_compact(compressed)
             } else {
                 "–".to_string()
             },
@@ -1526,7 +1692,7 @@ impl ArchiveApp {
                         } else {
                             "Datei"
                         },
-                        format_bytes(entry.size)
+                        format_bytes_compact(entry.size)
                     ));
                 }
 
@@ -1696,6 +1862,7 @@ impl eframe::App for ArchiveApp {
         self.properties_window(ctx);
         self.report_window(ctx);
         self.edit_session_window(ctx);
+        self.create_archive_window(ctx);
         self.close_edit_warning(ctx);
 
         if hovering_files {
@@ -1722,6 +1889,26 @@ impl eframe::App for ArchiveApp {
     }
 }
 
+fn update_create_extension(window: &mut CreateArchiveWindow) {
+    let path = PathBuf::from(window.output.trim());
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    let extension = window.format.extension();
+    let updated = if path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z")) {
+        let mut path = path;
+        path.set_extension(extension);
+        path
+    } else if path.extension().is_none() {
+        let mut path = path;
+        path.set_extension(extension);
+        path
+    } else {
+        path
+    };
+    window.output = updated.display().to_string();
+}
+
 /// Sortierbare Spaltenüberschrift mit Richtungspfeil.
 fn sort_header(
     ui: &mut egui::Ui,
@@ -1738,28 +1925,6 @@ fn sort_header(
     ui.add(egui::Button::new(egui::RichText::new(format!("{label}{marker}")).strong()).frame(false))
         .on_hover_text("Nach dieser Spalte sortieren")
         .clicked()
-}
-
-fn open_with_default_editor(path: &std::path::Path) -> std::io::Result<()> {
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = Command::new("explorer.exe");
-        command.arg(path);
-        command
-    };
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut command = Command::new("open");
-        command.arg(path);
-        command
-    };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut command = {
-        let mut command = Command::new("xdg-open");
-        command.arg(path);
-        command
-    };
-    command.spawn().map(|_| ())
 }
 
 /// Setzt die Farben und Rundungen im Stil eines modernen Office-Themes.
@@ -1788,6 +1953,20 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     visuals.selection.bg_fill = ACCENT.gamma_multiply(0.55);
     visuals.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
 
+    // Hover und Aktiv nutzen dieselbe ruhige Accent-Fläche wie das Ribbon.
+    // Ohne Rahmen und ohne Expansion entsteht kein Schatten bzw. Ring um die
+    // Schaltflächen.
+    let hover_fill = if dark {
+        ACCENT.gamma_multiply(0.30)
+    } else {
+        ACCENT.gamma_multiply(0.16)
+    };
+    let active_fill = if dark {
+        ACCENT.gamma_multiply(0.42)
+    } else {
+        ACCENT.gamma_multiply(0.24)
+    };
+
     for widget in [
         &mut visuals.widgets.inactive,
         &mut visuals.widgets.hovered,
@@ -1795,7 +1974,11 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
         &mut visuals.widgets.open,
     ] {
         widget.corner_radius = egui::CornerRadius::same(6);
+        widget.expansion = 0.0;
+        widget.bg_stroke = egui::Stroke::NONE;
     }
+    visuals.widgets.hovered.weak_bg_fill = hover_fill;
+    visuals.widgets.active.weak_bg_fill = active_fill;
 
     ctx.set_visuals(visuals);
 
@@ -1805,8 +1988,8 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     });
 }
 
-/// Große Ribbon-Schaltfläche: Symbol über Beschriftung.
-fn ribbon_button(
+/// Werkzeugschaltfläche der oberen Leiste: Symbol über kompakter Beschriftung.
+fn toolbar_button(
     ui: &mut egui::Ui,
     icons: &Icons,
     codepoint: u32,
@@ -1814,11 +1997,11 @@ fn ribbon_button(
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    let color = if enabled {
-        ui.visuals().text_color()
-    } else {
-        ui.visuals().weak_text_color().gamma_multiply(0.6)
-    };
+    // Die Deaktivierung wird von egui über `disabled_alpha` abgeschwächt.
+    // Eine neutrale Textfarbe hält die Beschriftung dabei lesbar.
+    // Die Deaktivierung wird von egui über `disabled_alpha` abgeschwächt.
+    // Eine neutrale Textfarbe hält die Beschriftung dabei lesbar.
+    let color = ui.visuals().text_color();
 
     let mut job = egui::text::LayoutJob {
         halign: egui::Align::Center,
@@ -1828,7 +2011,7 @@ fn ribbon_button(
         &icons.glyph(codepoint, fallback),
         0.0,
         egui::TextFormat {
-            font_id: icons.font(23.0),
+            font_id: icons.font(19.0),
             color,
             ..Default::default()
         },
@@ -1837,7 +2020,7 @@ fn ribbon_button(
         "\n",
         0.0,
         egui::TextFormat {
-            font_id: egui::FontId::proportional(4.0),
+            font_id: egui::FontId::proportional(3.0),
             color: egui::Color32::TRANSPARENT,
             ..Default::default()
         },
@@ -1846,7 +2029,7 @@ fn ribbon_button(
         label,
         0.0,
         egui::TextFormat {
-            font_id: egui::FontId::proportional(11.0),
+            font_id: egui::FontId::proportional(10.5),
             color,
             ..Default::default()
         },
@@ -1855,8 +2038,8 @@ fn ribbon_button(
     ui.add_enabled(
         enabled,
         egui::Button::new(job)
-            .min_size(egui::vec2(74.0, 58.0))
-            .corner_radius(8),
+            .min_size(egui::vec2(64.0, 46.0))
+            .corner_radius(7),
     )
     .on_hover_text(label.to_owned())
 }
@@ -1926,37 +2109,43 @@ fn inline_button(
     )
 }
 
-/// Gruppiert Ribbon-Schaltflächen und zeigt die Gruppenbeschriftung darunter.
-fn ribbon_group(ui: &mut egui::Ui, caption: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
-    ui.vertical(|ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            add_contents(ui);
-        });
-        ui.add_space(1.0);
-        let width = ui.min_rect().width();
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, 12.0),
-            egui::Layout::top_down(egui::Align::Center),
-            |ui| {
-                ui.label(
-                    egui::RichText::new(caption)
-                        .size(10.0)
-                        .color(ui.visuals().weak_text_color()),
-                );
-            },
-        );
-    });
+/// Gefüllte Schaltfläche mit eigenem Hover- und Aktiv-Ton. Der Rahmen der
+/// Standard-Schaltfläche entfällt, die Rückmeldung kommt allein über die Farbe.
+fn filled_button(ui: &mut egui::Ui, label: &str, fill: egui::Color32) -> egui::Response {
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.weak_bg_fill = fill;
+        widgets.hovered.weak_bg_fill = fill.gamma_multiply(1.12);
+        widgets.active.weak_bg_fill = fill.gamma_multiply(0.90);
+        ui.add(egui::Button::new(
+            egui::RichText::new(label).color(egui::Color32::WHITE),
+        ))
+    })
+    .inner
 }
 
-/// Senkrechter Trenner zwischen Ribbon-Gruppen.
-fn ribbon_divider(ui: &mut egui::Ui) {
-    ui.add_space(4.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 56.0), egui::Sense::hover());
-    let stroke = egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color);
-    ui.painter()
-        .line_segment([rect.center_top(), rect.center_bottom()], stroke);
-    ui.add_space(4.0);
+/// Fasst Werkzeugschaltflächen in einer abgerundeten Gruppe zusammen.
+fn toolbar_group(
+    ui: &mut egui::Ui,
+    fill: egui::Color32,
+    border: egui::Color32,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0_f32, border))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin {
+            left: 5,
+            right: 5,
+            top: 5,
+            bottom: 5,
+        })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 1.0;
+            ui.set_min_height(56.0);
+            ui.horizontal(|ui| add_contents(ui));
+        });
 }
 
 /// Navigationseintrag in der Seitenleiste.
@@ -2003,19 +2192,4 @@ fn nav_item(
     );
 
     ui.selectable_label(active, job)
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
 }

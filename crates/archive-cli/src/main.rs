@@ -38,6 +38,11 @@ enum Command {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
     },
+    AddEntries {
+        archive: PathBuf,
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+    },
     Rename {
         archive: PathBuf,
         /// Vorhandener Eintrag oder Verzeichnis.
@@ -98,7 +103,7 @@ fn main() -> Result<()> {
             }
             println!("Erstellt: {}", archive.display());
         }
-        Command::Add { archive, inputs } => {
+        Command::Add { archive, inputs } | Command::AddEntries { archive, inputs } => {
             let report = add_to_zip(&archive, &inputs)?;
             println!(
                 "Aktualisiert: {added} hinzugefügt, {replaced} ersetzt",

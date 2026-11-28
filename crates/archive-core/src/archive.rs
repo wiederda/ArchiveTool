@@ -9,12 +9,57 @@ use flate2::read::GzDecoder;
 use lz4_flex::frame::FrameDecoder;
 use sevenz_rust2::{Archive, ArchiveReader, Password};
 use tar::Archive as TarArchive;
-use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::{result::ZipError, write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 use bzip2::read::BzDecoder;
 use lzma_rust2::XzReader;
 
 use crate::{ArchiveEntry, ArchiveError, ArchiveFormat, Result, TarCompression};
+
+/// Wandelt einen optionalen Passwort-String in ein ZIP-Passwort um.
+///
+/// Ein verschlüsseltes Archiv braucht ein Passwort; ein unverschlüsseltes
+/// lehnt ein übergebenes Passwort ab, damit keine Geheimnisse unnötig
+/// weitergegeben werden.
+fn zip_password(password: Option<&str>, encrypted: bool, path: &Path) -> Result<&'static [u8]> {
+    match (password, encrypted) {
+        (None, true) => Err(ArchiveError::PasswordRequired(path.display().to_string())),
+        (Some(pass), _) => {
+            // Das Passwort wird als statische Bytes für die Dauer der Operation
+            // benötigt. Ein Leak ist akzeptabel, da es sich um eine Kurzlebensdauer
+            // in einem single-threaded Programm handelt.
+            let leaked: &'static [u8] = Box::leak(pass.as_bytes().to_vec().into_boxed_slice());
+            Ok(leaked)
+        }
+        (None, false) => Ok(&[]),
+    }
+}
+
+/// Konvertiert einen `zip::ZipError` in einen `ArchiveError`.
+///
+/// Falsche oder fehlende Passwörter werden zu klaren Meldungen, alle anderen
+/// ZIP-Fehler bleiben als allgemeiner ZIP-Fehler.
+fn map_zip_error(error: ZipError, context: &str) -> ArchiveError {
+    use zip::result::ZipError::*;
+    match error {
+        InvalidPassword => ArchiveError::WrongPassword(context.to_string()),
+        UnsupportedArchive(message) if message == ZipError::PASSWORD_REQUIRED => {
+            ArchiveError::PasswordRequired(context.to_string())
+        }
+        other => ArchiveError::Zip(other),
+    }
+}
+
+/// Öffnet ein 7z-Archiv mit dem angegebenen Passwort.
+fn sevenz_open(path: &Path, password: &str) -> Result<sevenz_rust2::Archive> {
+    let pw: Password = password.into();
+    Archive::open_with_password(path, &pw).map_err(|error| match error {
+        sevenz_rust2::Error::MaybeBadPassword(_) => {
+            ArchiveError::WrongPassword(path.display().to_string())
+        }
+        _ => ArchiveError::SevenZip(error.to_string()),
+    })
+}
 
 /// Ergebnis einer Operation, die mehrere Einträge verarbeitet (Extraktion, Test).
 #[derive(Debug, Default)]
@@ -48,13 +93,25 @@ pub struct UpdateReport {
 }
 
 pub fn list_entries(path: &Path) -> Result<Vec<ArchiveEntry>> {
+    list_entries_with_password(path, None)
+}
+
+fn list_entries_with_password(path: &Path, password: Option<&str>) -> Result<Vec<ArchiveEntry>> {
     match ArchiveFormat::detect(path)? {
         ArchiveFormat::Zip => {
             let file = File::open(path)?;
             let mut archive = ZipArchive::new(file)?;
+            let encrypted = archive
+                .by_index(0)
+                .map(|item| item.encrypted())
+                .unwrap_or(false);
+            let password = zip_password(password, encrypted, path)?;
+            let context = path.display().to_string();
             let mut entries = Vec::with_capacity(archive.len());
             for index in 0..archive.len() {
-                let item = archive.by_index(index)?;
+                let item = archive
+                    .by_index_decrypt(index, password)
+                    .map_err(|error| map_zip_error(error, &context))?;
                 entries.push(ArchiveEntry {
                     name: item.name().to_string(),
                     size: item.size(),
@@ -65,7 +122,14 @@ pub fn list_entries(path: &Path) -> Result<Vec<ArchiveEntry>> {
             Ok(entries)
         }
         ArchiveFormat::SevenZip => {
-            let archive = Archive::open(path).map_err(|e| ArchiveError::SevenZip(e.to_string()))?;
+            let password = password.unwrap_or("");
+            let archive = sevenz_open(path, password)?;
+            let encrypted = archive
+                .files
+                .iter()
+                .enumerate()
+                .any(|(index, _)| archive.is_file_encrypted(index));
+            let _ = encrypted;
             Ok(archive
                 .files
                 .iter()
@@ -128,6 +192,15 @@ fn tar_entry_name<R: Read>(entry: &tar::Entry<'_, R>) -> Result<String> {
 }
 
 pub fn extract_entry(archive_path: &Path, entry_name: &str, destination: &Path) -> Result<()> {
+    extract_entry_with_password(archive_path, entry_name, destination, None)
+}
+
+fn extract_entry_with_password(
+    archive_path: &Path,
+    entry_name: &str,
+    destination: &Path,
+    password: Option<&str>,
+) -> Result<()> {
     let relative = safe_relative_path(entry_name)?;
     let target = destination.join(relative);
 
@@ -135,9 +208,19 @@ pub fn extract_entry(archive_path: &Path, entry_name: &str, destination: &Path) 
         ArchiveFormat::Zip => {
             let file = File::open(archive_path)?;
             let mut archive = ZipArchive::new(file)?;
+            let encrypted = archive
+                .by_index(0)
+                .map(|item| item.encrypted())
+                .unwrap_or(false);
+            let password = zip_password(password, encrypted, archive_path)?;
             let mut item = archive
-                .by_name(entry_name)
-                .map_err(|_| ArchiveError::EntryNotFound(entry_name.to_string()))?;
+                .by_name_decrypt(entry_name, password)
+                .map_err(|error| match error {
+                    zip::result::ZipError::FileNotFound => {
+                        ArchiveError::EntryNotFound(entry_name.to_string())
+                    }
+                    other => map_zip_error(other, entry_name),
+                })?;
 
             if item.is_dir() {
                 fs::create_dir_all(&target)?;
@@ -253,6 +336,7 @@ fn extract_where(
         ArchiveFormat::TarLz4 => {
             extract_tar_where(archive_path, destination, wanted, TarCompression::Lz4)
         }
+        ArchiveFormat::Cpio | ArchiveFormat::Cab => unimplemented!(),
     }
 }
 

@@ -10,5 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 archive-core = { path = "../archive-core" }
-eframe.workspace = true
+eafine.workspace = true
 rfd.workspace = true
+rust-core-filesystem.workspace = true
+rust-core-platform.workspace = true
+rust-core-xlsx.workspace = true

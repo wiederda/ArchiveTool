@@ -7,16 +7,15 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
-authors = ["ArchiveTool contributors"]
 
 [workspace.dependencies]
 anyhow = "1"
 thiserror = "2"
 clap = { version = "4", features = ["derive"] }
-zip = { version = "2.4", default-features = false, features = ["deflate"] }
+zip = { version = "2.4", default-features = false, features = ["deflate", "aes-crypto"] }
 sevenz-rust2 = { version = "0.25", default-features = true }
 tar = "0.4"
 flate2 = "1"
@@ -26,3 +25,6 @@ zstd = "0.13"
 lz4_flex = "0.11"
 eframe = "0.33"
 rfd = "0.15"
+rust-core-filesystem = { git = "https://github.com/wiederda/rust-core.git", rev = "a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b" }
+rust-core-platform = { git = "https://github.com/wiederda/rust-core.git", rev = "a9ca77f533bcfcaaa1bca6a4b3febd201cf4ed2b" }
+

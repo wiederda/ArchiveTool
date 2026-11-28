@@ -19,6 +19,8 @@ Ein modularer Archivmanager in Rust mit getrennten Anwendungen für CLI und GUI.
   das gesamte Archiv extrahieren und Integrität testen.
 - TAR.BZ2, TAR.XZ, TAR.ZST und TAR.LZ4: Archive öffnen, Einträge auflisten,
   Dateien, Auswahlen oder das gesamte Archiv extrahieren und Integrität testen.
+- CPIO (newc) und CAB (MSZIP/LZX): Archive öffnen, Einträge auflisten,
+  Dateien, Auswahlen oder das gesamte Archiv extrahieren und Integrität testen.
 - GUI: Office-Ribbon mit Icons, Mehrfachauswahl (Strg/Umschalt),
   Kontextmenü, sortierbare Spalten, Entpacken, Hinzufügen, Umbenennen,
   Löschen mit Bestätigung, Testen, Eigenschaften und Drag & Drop zum Öffnen
@@ -29,8 +31,8 @@ Ein modularer Archivmanager in Rust mit getrennten Anwendungen für CLI und GUI.
   `test`, `info`.
 
 7z kann erstellt, geöffnet, extrahiert und geprüft werden. TAR, TAR.GZ,
-TAR.BZ2, TAR.XZ, TAR.ZST und TAR.LZ4 können gelesen und entpackt werden.
-Bearbeitungen bestehender 7z-, TAR- und TAR.GZ-Archive sind noch nicht
+TAR.BZ2, TAR.XZ, TAR.ZST, TAR.LZ4, CPIO und CAB können gelesen und entpackt
+werden. Bearbeitungen bestehender 7z-, TAR- und TAR.GZ-Archive sind noch nicht
 unterstützt.
 
 ## Voraussetzungen
@@ -49,6 +51,8 @@ cargo build --workspace --release
 ```bash
 cargo run -p archive-cli -- list beispiel.zip
 cargo run -p archive-cli -- list beispiel.tar.gz
+cargo run -p archive-cli -- list beispiel.cpio
+cargo run -p archive-cli -- list beispiel.cab
 cargo run -p archive-cli -- extract beispiel.zip --entry config/settings.ini --output ./output
 cargo run -p archive-cli -- extract beispiel.zip --output ./output
 cargo run -p archive-cli -- extract beispiel.tar.gz --output ./output
