@@ -14,3 +14,6 @@ eframe.workspace = true
 rfd.workspace = true
 rust-core-filesystem.workspace = true
 rust-core-platform.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+rust-core-explorer.workspace = true

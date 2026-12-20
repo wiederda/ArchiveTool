@@ -27,6 +27,10 @@ Ein modularer Archivmanager in Rust mit getrennten Anwendungen für CLI und GUI.
   von Archiven oder Hinzufügen von Dateien und Ordnern zu ZIP.
 - GUI: Einzelne Dateien aus ZIP temporär im Standardeditor bearbeiten und nach
   ausdrücklicher Bestätigung geprüft ins Archiv übernehmen.
+- GUI: Unter Windows kann „Öffnen mit“ über die Seitenleiste hinzugefügt
+  und wieder entfernt werden. Die Standard-App bleibt unverändert.
+- Die GUI speichert die sortierte und gefilterte Ansicht bis zur nächsten
+  Änderung der Suche, Sortierung oder Archivliste.
 - CLI: `list`, `extract`, `create`, `add`, `rename`, `replace`, `delete`,
   `test`, `info`.
 
@@ -74,6 +78,17 @@ Mehrere Einträge lassen sich mit wiederholtem `--entry` auswählen. Ohne
 ```bash
 cargo run -p archive
 ```
+
+Ein optional übergebener Archivpfad wird beim Start geöffnet:
+
+```bash
+cargo run -p archive -- beispiel.zip
+```
+
+Die Explorer-Registrierung verwendet die Dateiendungen `zip`, `7z`, `tar`,
+`tgz`, `tbz2`, `tbz`, `txz`, `tzst`, `tlz4`, `cpio` und `cab`.
+Bei mehrteiligen Endungen wie `.tar.gz` kann die Auswahl über „Öffnen mit“
+von der Windows-Zuordnung für die letzte Endung abhängen.
 
 ## Sicherheitshinweis
 

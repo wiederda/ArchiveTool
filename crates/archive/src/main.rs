@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -33,6 +34,19 @@ const ICON_THEME: u32 = 0xE706;
 const ICON_MOON: u32 = 0xE708;
 const ICON_SEARCH: u32 = 0xE721;
 
+#[cfg(windows)]
+const EXPLORER_CONFIG: rust_core_explorer::AssociationConfig<'static> =
+    rust_core_explorer::AssociationConfig {
+        app_name: "ArchiveTool",
+        prog_id: "ArchiveTool.Archive",
+        description: "ArchiveTool-Archiv",
+        extensions: &[
+            "zip", "7z", "tar", "tgz", "tbz2", "tbz", "txz", "tzst", "tlz4", "cpio", "cab",
+        ],
+        default_exclusions: &[],
+    };
+
+#[cfg(windows)]
 const ICON_FAMILY: &str = "segoe_icons";
 
 fn main() -> eframe::Result<()> {
@@ -48,10 +62,13 @@ fn main() -> eframe::Result<()> {
         "Archive",
         options,
         Box::new(|cc| {
-            let app = ArchiveApp {
+            let mut app = ArchiveApp {
                 icons: Icons::install(&cc.egui_ctx),
                 ..Default::default()
             };
+            if let Some(path) = std::env::args_os().nth(1) {
+                app.open_archive_path(PathBuf::from(path));
+            }
             Ok(Box::new(app))
         }),
     )
@@ -193,9 +210,19 @@ struct EditSession {
     error: Option<String>,
 }
 
+#[derive(Default)]
+struct EntryView {
+    search: String,
+    column: SortColumn,
+    ascending: bool,
+    indices: Vec<usize>,
+}
+
 struct ArchiveApp {
     archive_path: Option<PathBuf>,
     entries: Vec<ArchiveEntry>,
+    entry_view: Option<EntryView>,
+    entries_size: u64,
     selection: BTreeSet<usize>,
     anchor: Option<usize>,
     status: String,
@@ -222,6 +249,8 @@ impl Default for ArchiveApp {
         Self {
             archive_path: None,
             entries: Vec::new(),
+            entry_view: None,
+            entries_size: 0,
             selection: BTreeSet::new(),
             anchor: None,
             status: String::new(),
@@ -246,6 +275,17 @@ impl Default for ArchiveApp {
 }
 
 impl ArchiveApp {
+    #[cfg(windows)]
+    fn update_explorer_integration(&mut self, enabled: bool) {
+        let mut backup = rust_core_explorer::AssociationBackup::new();
+        self.status = match rust_core_explorer::sync(&EXPLORER_CONFIG, enabled, false, &mut backup)
+        {
+            Ok(()) if enabled => "ArchiveTool wurde für „Öffnen mit“ registriert.".into(),
+            Ok(()) => "Die Explorer-Registrierung wurde entfernt.".into(),
+            Err(error) => format!("Explorer-Integration fehlgeschlagen: {error}"),
+        };
+    }
+
     fn open_archive_path(&mut self, path: PathBuf) {
         if self
             .edit_session
@@ -258,7 +298,7 @@ impl ArchiveApp {
         match list_entries(&path) {
             Ok(entries) => {
                 self.archive_path = Some(path.clone());
-                self.entries = entries;
+                self.set_entries(entries);
                 self.selection.clear();
                 self.anchor = None;
                 self.search.clear();
@@ -360,10 +400,16 @@ impl ArchiveApp {
                 let window = self.create_archive_window.as_mut().unwrap();
                 ui.label(egui::RichText::new("Archivformat").strong());
                 ui.horizontal(|ui| {
-                    if ui.selectable_value(&mut window.format, CreateFormat::Zip, "ZIP").clicked() {
+                    if ui
+                        .selectable_value(&mut window.format, CreateFormat::Zip, "ZIP")
+                        .clicked()
+                    {
                         update_create_extension(window);
                     }
-                    if ui.selectable_value(&mut window.format, CreateFormat::SevenZip, "7Z").clicked() {
+                    if ui
+                        .selectable_value(&mut window.format, CreateFormat::SevenZip, "7Z")
+                        .clicked()
+                    {
                         update_create_extension(window);
                     }
                 });
@@ -372,39 +418,62 @@ impl ArchiveApp {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Quelldateien und Ordner").strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Ordner hinzufügen …").clicked() { add_folder = true; }
-                        if ui.button("Dateien hinzufügen …").clicked() { add_files = true; }
+                        if ui.button("Ordner hinzufügen …").clicked() {
+                            add_folder = true;
+                        }
+                        if ui.button("Dateien hinzufügen …").clicked() {
+                            add_files = true;
+                        }
                     });
                 });
 
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     if window.inputs.is_empty() {
-                        ui.label(egui::RichText::new("Noch keine Dateien oder Ordner ausgewählt.").weak());
+                        ui.label(
+                            egui::RichText::new("Noch keine Dateien oder Ordner ausgewählt.")
+                                .weak(),
+                        );
                     } else {
-                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                            for (index, path) in window.inputs.iter().enumerate() {
-                                ui.horizontal(|ui| {
-                                    let glyph = if path.is_dir() { "📁" } else { "📄" };
-                                    ui.label(glyph);
-                                    let name = path.file_name()
-                                        .map(|name| name.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| path.display().to_string());
-                                    ui.label(name);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.small_button("Entfernen").clicked() { remove_index = Some(index); }
+                        egui::ScrollArea::vertical()
+                            .max_height(180.0)
+                            .show(ui, |ui| {
+                                for (index, path) in window.inputs.iter().enumerate() {
+                                    ui.horizontal(|ui| {
+                                        let glyph = if path.is_dir() { "📁" } else { "📄" };
+                                        ui.label(glyph);
+                                        let name = path
+                                            .file_name()
+                                            .map(|name| name.to_string_lossy().into_owned())
+                                            .unwrap_or_else(|| path.display().to_string());
+                                        ui.label(name);
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.small_button("Entfernen").clicked() {
+                                                    remove_index = Some(index);
+                                                }
+                                            },
+                                        );
                                     });
-                                });
-                                ui.label(egui::RichText::new(path.display().to_string()).weak().small());
-                            }
-                        });
+                                    ui.label(
+                                        egui::RichText::new(path.display().to_string())
+                                            .weak()
+                                            .small(),
+                                    );
+                                }
+                            });
                     }
                 });
 
                 ui.add_space(10.0);
                 ui.label(egui::RichText::new("Zielarchiv").strong());
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut window.output).desired_width(f32::INFINITY));
-                    if ui.button("Durchsuchen …").clicked() { choose_output = true; }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut window.output).desired_width(f32::INFINITY),
+                    );
+                    if ui.button("Durchsuchen …").clicked() {
+                        choose_output = true;
+                    }
                 });
 
                 if let Some(error) = &window.error {
@@ -414,19 +483,31 @@ impl ArchiveApp {
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    if filled_button(ui, "Archiv erstellen", ACCENT).clicked() { create = true; }
-                    if ui.button("Abbrechen").clicked() { close = true; }
+                    if filled_button(ui, "Archiv erstellen", ACCENT).clicked() {
+                        create = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        close = true;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new(format!("Format: {}", window.format.label())).weak().small());
+                        ui.label(
+                            egui::RichText::new(format!("Format: {}", window.format.label()))
+                                .weak()
+                                .small(),
+                        );
                     });
                 });
             });
 
         if add_files {
-            if let Some(paths) = rfd::FileDialog::new().pick_files() { self.add_create_inputs(paths); }
+            if let Some(paths) = rfd::FileDialog::new().pick_files() {
+                self.add_create_inputs(paths);
+            }
         }
         if add_folder {
-            if let Some(path) = rfd::FileDialog::new().pick_folder() { self.add_create_inputs(vec![path]); }
+            if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                self.add_create_inputs(vec![path]);
+            }
         }
         if choose_output {
             let format = self.create_archive_window.as_ref().unwrap().format;
@@ -442,15 +523,23 @@ impl ArchiveApp {
         }
         if let Some(index) = remove_index {
             if let Some(window) = self.create_archive_window.as_mut() {
-                if index < window.inputs.len() { window.inputs.remove(index); }
+                if index < window.inputs.len() {
+                    window.inputs.remove(index);
+                }
             }
         }
-        if create { self.perform_create_archive(); }
-        if close { self.create_archive_window = None; }
+        if create {
+            self.perform_create_archive();
+        }
+        if close {
+            self.create_archive_window = None;
+        }
     }
 
     fn perform_create_archive(&mut self) {
-        let Some(window) = self.create_archive_window.as_ref() else { return; };
+        let Some(window) = self.create_archive_window.as_ref() else {
+            return;
+        };
         let inputs = window.inputs.clone();
         let format = window.format;
         let mut output = PathBuf::from(window.output.trim());
@@ -468,12 +557,18 @@ impl ArchiveApp {
         }
 
         let expected_extension = format.extension();
-        if output.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z")) {
+        if output
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z"))
+        {
             output.set_extension(expected_extension);
         } else if output.extension().is_none() {
             output.set_extension(expected_extension);
         } else {
-            self.create_archive_window.as_mut().unwrap().error = Some(format!("Der Dateiname muss auf .{expected_extension} enden."));
+            self.create_archive_window.as_mut().unwrap().error = Some(format!(
+                "Der Dateiname muss auf .{expected_extension} enden."
+            ));
             return;
         }
 
@@ -486,7 +581,7 @@ impl ArchiveApp {
             Ok(()) => match list_entries(&output) {
                 Ok(entries) => {
                     self.archive_path = Some(output.clone());
-                    self.entries = entries;
+                    self.set_entries(entries);
                     self.selection.clear();
                     self.anchor = None;
                     self.search.clear();
@@ -494,12 +589,14 @@ impl ArchiveApp {
                     self.create_archive_window = None;
                 }
                 Err(error) => {
-                    self.status = format!("Archiv erstellt, konnte aber nicht geöffnet werden: {error}");
+                    self.status =
+                        format!("Archiv erstellt, konnte aber nicht geöffnet werden: {error}");
                     self.create_archive_window = None;
                 }
             },
             Err(error) => {
-                self.create_archive_window.as_mut().unwrap().error = Some(format!("Archiv konnte nicht erstellt werden: {error}"));
+                self.create_archive_window.as_mut().unwrap().error =
+                    Some(format!("Archiv konnte nicht erstellt werden: {error}"));
             }
         }
     }
@@ -511,7 +608,7 @@ impl ArchiveApp {
         };
         match list_entries(&path) {
             Ok(entries) => {
-                self.entries = entries;
+                self.set_entries(entries);
                 self.selection.retain(|index| *index < self.entries.len());
                 if self.entries.is_empty() {
                     self.selection.clear();
@@ -554,17 +651,16 @@ impl ArchiveApp {
             ClickKind::Range => {
                 // Bereiche beziehen sich auf die sichtbare Reihenfolge, damit
                 // die Auswahl auch nach dem Sortieren oder Filtern stimmt.
-                let visible: Vec<usize> = self
-                    .visible_entries()
-                    .into_iter()
-                    .map(|(entry_index, _)| entry_index)
-                    .collect();
+                self.update_entry_view();
+                let visible = &self.entry_view.as_ref().unwrap().indices;
                 let anchor = self.anchor.unwrap_or(index);
-                let anchor_pos = visible.iter().position(|item| *item == anchor).unwrap_or(0);
-                let index_pos = visible
+                let Some(index_pos) = visible.iter().position(|item| *item == index) else {
+                    return;
+                };
+                let anchor_pos = visible
                     .iter()
-                    .position(|item| *item == index)
-                    .unwrap_or(anchor_pos);
+                    .position(|item| *item == anchor)
+                    .unwrap_or(index_pos);
                 let (start, end) = if anchor_pos <= index_pos {
                     (anchor_pos, index_pos)
                 } else {
@@ -729,36 +825,58 @@ impl ArchiveApp {
         });
     }
 
-    fn visible_entries(&self) -> Vec<(usize, &ArchiveEntry)> {
+    fn set_entries(&mut self, entries: Vec<ArchiveEntry>) {
+        self.entries_size = entries.iter().map(|entry| entry.size).sum();
+        self.entries = entries;
+        self.entry_view = None;
+    }
+
+    fn update_entry_view(&mut self) {
+        if self.entry_view.as_ref().is_some_and(|view| {
+            view.search == self.search
+                && view.column == self.sort_column
+                && view.ascending == self.sort_ascending
+        }) {
+            return;
+        }
+
         let query = self.search.trim().to_lowercase();
-        let mut items: Vec<(usize, &ArchiveEntry)> = self
+        let mut indices: Vec<usize> = self
             .entries
             .iter()
             .enumerate()
             .filter(|(_, entry)| query.is_empty() || entry.name.to_lowercase().contains(&query))
+            .map(|(index, _)| index)
             .collect();
 
-        items.sort_by(|(_, left), (_, right)| {
-            let ordering = match self.sort_column {
-                SortColumn::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
-                SortColumn::Size => left.size.cmp(&right.size),
-                SortColumn::Compressed => left
-                    .compressed_size
-                    .unwrap_or(0)
-                    .cmp(&right.compressed_size.unwrap_or(0)),
-                SortColumn::Kind => left
-                    .is_directory
-                    .cmp(&right.is_directory)
-                    .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase())),
+        macro_rules! sort_indices {
+            ($key:expr) => {
+                if self.sort_ascending {
+                    indices.sort_by_cached_key($key);
+                } else {
+                    indices.sort_by_cached_key(|index| std::cmp::Reverse(($key)(index)));
+                }
             };
-            if self.sort_ascending {
-                ordering
-            } else {
-                ordering.reverse()
+        }
+        match self.sort_column {
+            SortColumn::Name => {
+                sort_indices!(|&index: &usize| self.entries[index].name.to_lowercase())
             }
+            SortColumn::Size => sort_indices!(|&index: &usize| self.entries[index].size),
+            SortColumn::Compressed => {
+                sort_indices!(|&index: &usize| self.entries[index].compressed_size.unwrap_or(0))
+            }
+            SortColumn::Kind => sort_indices!(|&index: &usize| {
+                let entry = &self.entries[index];
+                (entry.is_directory, entry.name.to_lowercase())
+            }),
+        }
+        self.entry_view = Some(EntryView {
+            search: self.search.clone(),
+            column: self.sort_column,
+            ascending: self.sort_ascending,
+            indices,
         });
-
-        items
     }
 
     fn begin_rename(&mut self) {
@@ -937,7 +1055,7 @@ impl ArchiveApp {
     }
 
     fn total_size(&self) -> u64 {
-        self.entries.iter().map(|entry| entry.size).sum()
+        self.entries_size
     }
 
     fn selection_size(&self) -> u64 {
@@ -1225,6 +1343,23 @@ impl ArchiveApp {
                     ui.label("Noch kein Archiv geöffnet.");
                 }
 
+                #[cfg(windows)]
+                {
+                    ui.add_space(22.0);
+                    ui.label(
+                        egui::RichText::new("WINDOWS-EXPLORER")
+                            .size(11.0)
+                            .weak()
+                            .strong(),
+                    );
+                    if ui.button("„Öffnen mit“ hinzufügen").clicked() {
+                        self.update_explorer_integration(true);
+                    }
+                    if ui.button("Registrierung entfernen").clicked() {
+                        self.update_explorer_integration(false);
+                    }
+                }
+
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     ui.separator();
                     ui.label(egui::RichText::new("ArchiveTool 0.2.0").weak().small());
@@ -1261,6 +1396,7 @@ impl ArchiveApp {
     }
 
     fn content(&mut self, ctx: &egui::Context) {
+        self.update_entry_view();
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -1350,7 +1486,8 @@ impl ArchiveApp {
                                     }
                                     ui.end_row();
 
-                                    for (index, entry) in self.visible_entries() {
+                                    for &index in &self.entry_view.as_ref().unwrap().indices {
+                                        let entry = &self.entries[index];
                                         let selected = self.selection.contains(&index);
                                         let (icon, fallback) = if entry.is_directory {
                                             (ICON_FOLDER, "📁")
@@ -1895,7 +2032,11 @@ fn update_create_extension(window: &mut CreateArchiveWindow) {
         return;
     }
     let extension = window.format.extension();
-    let updated = if path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z")) {
+    let updated = if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z"))
+    {
         let mut path = path;
         path.set_extension(extension);
         path
@@ -2192,4 +2333,42 @@ fn nav_item(
     );
 
     ui.selectable_label(active, job)
+}
+
+#[cfg(test)]
+mod entry_view_tests {
+    use super::*;
+
+    fn entry(name: &str, size: u64) -> ArchiveEntry {
+        ArchiveEntry {
+            name: name.into(),
+            size,
+            compressed_size: None,
+            is_directory: false,
+        }
+    }
+
+    #[test]
+    fn updates_view_when_search_sort_or_entries_change() {
+        let mut app = ArchiveApp::default();
+        app.set_entries(vec![entry("Beta", 2), entry("alpha", 1), entry("Gamma", 3)]);
+        app.update_entry_view();
+        assert_eq!(app.entry_view.as_ref().unwrap().indices, [1, 0, 2]);
+        assert_eq!(app.total_size(), 6);
+
+        app.search = "  ALP ".into();
+        app.update_entry_view();
+        assert_eq!(app.entry_view.as_ref().unwrap().indices, [1]);
+
+        app.search.clear();
+        app.sort_column = SortColumn::Size;
+        app.sort_ascending = false;
+        app.update_entry_view();
+        assert_eq!(app.entry_view.as_ref().unwrap().indices, [2, 0, 1]);
+
+        app.set_entries(vec![entry("Other", 9)]);
+        app.update_entry_view();
+        assert_eq!(app.entry_view.as_ref().unwrap().indices, [0]);
+        assert_eq!(app.total_size(), 9);
+    }
 }
