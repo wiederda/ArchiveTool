@@ -4,6 +4,7 @@ use std::path::Path;
 pub enum ArchiveFormat {
     Zip,
     SevenZip,
+    Iso,
     Tar,
     TarGz,
     TarBz2,
@@ -26,7 +27,34 @@ pub enum TarCompression {
     Lz4,
 }
 
+impl TarCompression {
+    /// Erkennt die unterstützten TAR-Endungen auch für noch nicht existierende Dateien.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+        if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+            Some(Self::Gzip)
+        } else if name.ends_with(".tar.bz2") || name.ends_with(".tbz2") || name.ends_with(".tbz") {
+            Some(Self::Bzip2)
+        } else if name.ends_with(".tar.xz") || name.ends_with(".txz") {
+            Some(Self::Xz)
+        } else if name.ends_with(".tar.zst") || name.ends_with(".tzst") {
+            Some(Self::Zstd)
+        } else if name.ends_with(".tar.lz4") || name.ends_with(".tlz4") {
+            Some(Self::Lz4)
+        } else if name.ends_with(".tar") {
+            Some(Self::None)
+        } else {
+            None
+        }
+    }
+}
+
 impl ArchiveFormat {
+    /// Ob Einträge hinzugefügt, gelöscht, umbenannt oder ersetzt werden können.
+    pub fn supports_updates(self) -> bool {
+        self == Self::Zip || self == Self::SevenZip || self.tar_compression().is_some()
+    }
+
     pub fn detect(path: &Path) -> crate::Result<Self> {
         use std::io::Read;
         let mut file = std::fs::File::open(path)?;
@@ -62,6 +90,15 @@ impl ArchiveFormat {
             .and_then(|name| name.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
+
+        // Der ISO-Volumendeskriptor beginnt bei Sektor 16.
+        use std::io::{Seek, SeekFrom};
+        if file.seek(SeekFrom::Start(16 * 2048 + 1)).is_ok() {
+            let mut magic = [0; 5];
+            if file.read_exact(&mut magic).is_ok() && &magic == b"CD001" {
+                return Ok(Self::Iso);
+            }
+        }
 
         // Komprimierte TAR-Varianten werden an der Endung erkannt: Ihre
         // Signaturen (z. B. BZh, XZ oder Zstandard) unterscheiden nicht
@@ -117,6 +154,7 @@ impl ArchiveFormat {
             self,
             Self::Zip
                 | Self::SevenZip
+                | Self::Iso
                 | Self::Tar
                 | Self::TarGz
                 | Self::TarBz2
@@ -137,7 +175,7 @@ impl ArchiveFormat {
             Self::TarXz => Some(TarCompression::Xz),
             Self::TarZstd => Some(TarCompression::Zstd),
             Self::TarLz4 => Some(TarCompression::Lz4),
-            Self::Zip | Self::SevenZip | Self::Cpio | Self::Cab => None,
+            Self::Zip | Self::SevenZip | Self::Iso | Self::Cpio | Self::Cab => None,
         }
     }
 }
@@ -147,6 +185,7 @@ impl std::fmt::Display for ArchiveFormat {
         match self {
             Self::Zip => formatter.write_str("ZIP"),
             Self::SevenZip => formatter.write_str("7Z"),
+            Self::Iso => formatter.write_str("ISO"),
             Self::Tar => formatter.write_str("TAR"),
             Self::TarGz => formatter.write_str("TAR.GZ"),
             Self::TarBz2 => formatter.write_str("TAR.BZ2"),

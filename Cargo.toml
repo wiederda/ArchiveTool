@@ -23,6 +23,8 @@ bzip2 = "0.6"
 lzma-rust2 = "0.25"
 zstd = "0.13"
 lz4_flex = "0.11"
+iso9660 = "0.1.1"
+tempfile = "3"
 eframe = "0.33"
 rfd = "0.15"
 rust-core-filesystem = { git = "https://github.com/wiederda/rust-core.git", rev = "6746ef6e46d04e98b07a9fecab4643702f73b723" }

@@ -9,12 +9,21 @@ use flate2::read::GzDecoder;
 use lz4_flex::frame::FrameDecoder;
 use sevenz_rust2::{Archive, ArchiveReader, Password};
 use tar::Archive as TarArchive;
-use zip::{result::ZipError, write::SimpleFileOptions, ZipArchive, ZipWriter};
+use zip::{ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 use bzip2::read::BzDecoder;
 use lzma_rust2::XzReader;
 
 use crate::{ArchiveEntry, ArchiveError, ArchiveFormat, Result, TarCompression};
+
+#[path = "iso.rs"]
+mod iso;
+#[path = "updates.rs"]
+mod updates;
+pub use updates::{
+    add_to_archive, create_tar, remove_entries_from_archive, rename_entry_in_archive,
+    replace_entry_in_archive,
+};
 
 /// Wandelt einen optionalen Passwort-String in ein ZIP-Passwort um.
 ///
@@ -98,6 +107,7 @@ pub fn list_entries(path: &Path) -> Result<Vec<ArchiveEntry>> {
 
 fn list_entries_with_password(path: &Path, password: Option<&str>) -> Result<Vec<ArchiveEntry>> {
     match ArchiveFormat::detect(path)? {
+        ArchiveFormat::Iso => iso::list(path),
         ArchiveFormat::Zip => {
             let file = File::open(path)?;
             let mut archive = ZipArchive::new(file)?;
@@ -146,9 +156,7 @@ fn list_entries_with_password(path: &Path, password: Option<&str>) -> Result<Vec
 }
 
 fn tar_compression(format: ArchiveFormat) -> TarCompression {
-    format
-        .tar_compression()
-        .expect("ZIP und 7z werden bereits vorher behandelt")
+    format.tar_compression().expect("Kein TAR-Format")
 }
 
 fn list_tar_entries(path: &Path, compression: TarCompression) -> Result<Vec<ArchiveEntry>> {
@@ -158,6 +166,9 @@ fn list_tar_entries(path: &Path, compression: TarCompression) -> Result<Vec<Arch
         let item = item?;
         let is_directory = item.header().entry_type().is_dir();
         let name = tar_entry_name(&item)?;
+        if tar_root_directory(&name, is_directory) {
+            continue;
+        }
         entries.push(ArchiveEntry {
             name: if is_directory {
                 format!("{}/", name.trim_end_matches('/'))
@@ -191,6 +202,10 @@ fn tar_entry_name<R: Read>(entry: &tar::Entry<'_, R>) -> Result<String> {
     Ok(name.strip_prefix("./").unwrap_or(&name).to_string())
 }
 
+fn tar_root_directory(name: &str, is_directory: bool) -> bool {
+    is_directory && (name.is_empty() || name == "." || name == "./")
+}
+
 pub fn extract_entry(archive_path: &Path, entry_name: &str, destination: &Path) -> Result<()> {
     extract_entry_with_password(archive_path, entry_name, destination, None)
 }
@@ -205,6 +220,18 @@ fn extract_entry_with_password(
     let target = destination.join(relative);
 
     match ArchiveFormat::detect(archive_path)? {
+        ArchiveFormat::Iso => {
+            let report = iso::extract(archive_path, destination, |name| {
+                name.trim_end_matches('/') == entry_name.trim_end_matches('/')
+            })?;
+            if let Some(failure) = report.failures.first() {
+                return Err(ArchiveError::UnsupportedOperation(failure.message.clone()));
+            }
+            if report.processed == 0 {
+                return Err(ArchiveError::EntryNotFound(entry_name.to_owned()));
+            }
+            Ok(())
+        }
         ArchiveFormat::Zip => {
             let file = File::open(archive_path)?;
             let mut archive = ZipArchive::new(file)?;
@@ -316,6 +343,7 @@ fn extract_where(
     wanted: impl Fn(&str) -> bool,
 ) -> Result<OperationReport> {
     match ArchiveFormat::detect(archive_path)? {
+        ArchiveFormat::Iso => iso::extract(archive_path, destination, wanted),
         ArchiveFormat::Zip => extract_zip_where(archive_path, destination, wanted),
         ArchiveFormat::SevenZip => extract_7z_where(archive_path, destination, wanted),
         ArchiveFormat::Tar => {
@@ -353,6 +381,9 @@ fn extract_tar_where(
         let mut item = item?;
         let name = tar_entry_name(&item)?;
         let is_directory = item.header().entry_type().is_dir();
+        if tar_root_directory(&name, is_directory) {
+            continue;
+        }
         let listed = if is_directory {
             format!("{}/", name.trim_end_matches('/'))
         } else {
@@ -510,6 +541,7 @@ fn extract_7z_data(
 /// Prüft die Integrität des Archivs und meldet Fehler pro Eintrag.
 pub fn test_archive(archive_path: &Path) -> Result<OperationReport> {
     match ArchiveFormat::detect(archive_path)? {
+        ArchiveFormat::Iso => iso::test(archive_path),
         ArchiveFormat::Zip => {
             let file = File::open(archive_path)?;
             let mut archive = ZipArchive::new(file)?;

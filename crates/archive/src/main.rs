@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use archive_core::{
-    ArchiveEntry, ArchiveFormat, OperationReport, add_to_zip, create_7z, create_zip, extract_all,
-    extract_entry, extract_selection, list_entries, remove_entries_from_zip, rename_entry_in_zip,
-    replace_entry_in_zip, test_archive,
+    ArchiveEntry, ArchiveFormat, OperationReport, TarCompression, add_to_archive, create_7z,
+    create_tar, create_zip, extract_all, extract_entry, extract_selection, list_entries,
+    remove_entries_from_archive, rename_entry_in_archive, replace_entry_in_archive, test_archive,
 };
 use eframe::egui;
 #[cfg(windows)]
@@ -44,7 +44,7 @@ const EXPLORER_CONFIG: rust_core_explorer::AssociationConfig<'static> =
         prog_id: "ArchiveTool.Archive",
         description: "ArchiveTool-Archiv",
         extensions: &[
-            "zip", "7z", "tar", "tgz", "tbz2", "tbz", "txz", "tzst", "tlz4", "cpio", "cab",
+            "zip", "7z", "iso", "tar", "tgz", "tbz2", "tbz", "txz", "tzst", "tlz4", "cpio", "cab",
         ],
         default_exclusions: &[],
     };
@@ -177,13 +177,31 @@ enum CreateFormat {
     #[default]
     Zip,
     SevenZip,
+    Tar(TarCompression),
 }
 
 impl CreateFormat {
+    const ALL: [Self; 8] = [
+        Self::Zip,
+        Self::SevenZip,
+        Self::Tar(TarCompression::None),
+        Self::Tar(TarCompression::Gzip),
+        Self::Tar(TarCompression::Bzip2),
+        Self::Tar(TarCompression::Xz),
+        Self::Tar(TarCompression::Zstd),
+        Self::Tar(TarCompression::Lz4),
+    ];
+
     fn extension(self) -> &'static str {
         match self {
             Self::Zip => "zip",
             Self::SevenZip => "7z",
+            Self::Tar(TarCompression::None) => "tar",
+            Self::Tar(TarCompression::Gzip) => "tar.gz",
+            Self::Tar(TarCompression::Bzip2) => "tar.bz2",
+            Self::Tar(TarCompression::Xz) => "tar.xz",
+            Self::Tar(TarCompression::Zstd) => "tar.zst",
+            Self::Tar(TarCompression::Lz4) => "tar.lz4",
         }
     }
 
@@ -191,6 +209,12 @@ impl CreateFormat {
         match self {
             Self::Zip => "ZIP",
             Self::SevenZip => "7Z",
+            Self::Tar(TarCompression::None) => "TAR",
+            Self::Tar(TarCompression::Gzip) => "TAR.GZ",
+            Self::Tar(TarCompression::Bzip2) => "TAR.BZ2",
+            Self::Tar(TarCompression::Xz) => "TAR.XZ",
+            Self::Tar(TarCompression::Zstd) => "TAR.ZST",
+            Self::Tar(TarCompression::Lz4) => "TAR.LZ4",
         }
     }
 }
@@ -398,8 +422,8 @@ impl ArchiveApp {
             .add_filter(
                 "Archive",
                 &[
-                    "zip", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "tzst",
-                    "lz4", "tlz4", "cpio", "cab",
+                    "zip", "7z", "iso", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst",
+                    "tzst", "lz4", "tlz4", "cpio", "cab",
                 ],
             )
             .pick_file()
@@ -430,7 +454,7 @@ impl ArchiveApp {
             return;
         }
 
-        if self.can_update_zip() {
+        if self.can_update_archive() {
             self.apply_add(files);
         }
     }
@@ -478,20 +502,17 @@ impl ArchiveApp {
             .show(ctx, |ui| {
                 let window = self.create_archive_window.as_mut().unwrap();
                 ui.label(egui::RichText::new("Archivformat").strong());
-                ui.horizontal(|ui| {
-                    if ui
-                        .selectable_value(&mut window.format, CreateFormat::Zip, "ZIP")
-                        .clicked()
-                    {
-                        update_create_extension(window);
-                    }
-                    if ui
-                        .selectable_value(&mut window.format, CreateFormat::SevenZip, "7Z")
-                        .clicked()
-                    {
-                        update_create_extension(window);
-                    }
-                });
+                let previous = window.format;
+                egui::ComboBox::from_id_salt("create_format")
+                    .selected_text(window.format.label())
+                    .show_ui(ui, |ui| {
+                        for format in CreateFormat::ALL {
+                            ui.selectable_value(&mut window.format, format, format.label());
+                        }
+                    });
+                if previous != window.format {
+                    update_create_extension(window);
+                }
 
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
@@ -591,7 +612,10 @@ impl ArchiveApp {
         if choose_output {
             let format = self.create_archive_window.as_ref().unwrap().format;
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter(format!("{}-Archiv", format.label()), &[format.extension()])
+                .add_filter(
+                    format!("{}-Archiv", format.label()),
+                    &[format.extension().rsplit('.').next().unwrap()],
+                )
                 .set_file_name(format!("archiv.{}", format.extension()))
                 .save_file()
             {
@@ -635,25 +659,18 @@ impl ArchiveApp {
             return;
         }
 
-        let expected_extension = format.extension();
-        if output
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z"))
-        {
-            output.set_extension(expected_extension);
-        } else if output.extension().is_none() {
-            output.set_extension(expected_extension);
-        } else {
+        let Some(updated) = create_output_path(&output, format) else {
             self.create_archive_window.as_mut().unwrap().error = Some(format!(
-                "Der Dateiname muss auf .{expected_extension} enden."
+                "Der Dateiname muss auf .{} enden.",
+                format.extension()
             ));
             return;
-        }
-
+        };
+        output = updated;
         let creation = match format {
             CreateFormat::Zip => create_zip(&output, &inputs),
             CreateFormat::SevenZip => create_7z(&output, &inputs),
+            CreateFormat::Tar(compression) => create_tar(&output, &inputs, compression),
         };
 
         match creation {
@@ -776,7 +793,7 @@ impl ArchiveApp {
     }
 
     fn add_files(&mut self) {
-        if !self.can_update_zip() {
+        if !self.can_update_archive() {
             return;
         }
         let Some(inputs) = rfd::FileDialog::new().pick_files() else {
@@ -786,7 +803,7 @@ impl ArchiveApp {
     }
 
     fn add_folder(&mut self) {
-        if !self.can_update_zip() {
+        if !self.can_update_archive() {
             return;
         }
         let Some(directory) = rfd::FileDialog::new().pick_folder() else {
@@ -795,7 +812,7 @@ impl ArchiveApp {
         self.apply_add(vec![directory]);
     }
 
-    fn can_update_zip(&mut self) -> bool {
+    fn can_update_archive(&mut self) -> bool {
         if self.edit_session.is_some() {
             self.status = "Bitte zuerst die offene Bearbeitung übernehmen oder verwerfen.".into();
             return false;
@@ -805,7 +822,7 @@ impl ArchiveApp {
             return false;
         };
         match ArchiveFormat::detect(&archive) {
-            Ok(ArchiveFormat::Zip) => true,
+            Ok(format) if format.supports_updates() => true,
             Ok(format) => {
                 self.status = format!("Hinzufügen für {format} wird noch nicht unterstützt.");
                 false
@@ -825,7 +842,7 @@ impl ArchiveApp {
             return;
         }
 
-        match add_to_zip(&archive, &inputs) {
+        match add_to_archive(&archive, &inputs) {
             Ok(report) => {
                 self.reload();
                 self.selection.clear();
@@ -860,7 +877,7 @@ impl ArchiveApp {
             return;
         }
 
-        match remove_entries_from_zip(&archive, &names) {
+        match remove_entries_from_archive(&archive, &names) {
             Ok(report) => {
                 self.reload();
                 self.selection.clear();
@@ -971,7 +988,7 @@ impl ArchiveApp {
             return;
         };
         match ArchiveFormat::detect(&path) {
-            Ok(ArchiveFormat::Zip) => {}
+            Ok(format) if format.supports_updates() => {}
             Ok(format) => {
                 self.status = format!("Umbenennen für {format} wird noch nicht unterstützt.");
                 return;
@@ -1007,7 +1024,7 @@ impl ArchiveApp {
             return;
         };
         match ArchiveFormat::detect(&archive) {
-            Ok(ArchiveFormat::Zip) => {}
+            Ok(format) if format.supports_updates() => {}
             Ok(format) => {
                 self.status =
                     format!("Externe Bearbeitung für {format} wird noch nicht unterstützt.");
@@ -1070,7 +1087,7 @@ impl ArchiveApp {
         let Some(session) = self.edit_session.as_ref() else {
             return;
         };
-        match replace_entry_in_zip(
+        match replace_entry_in_archive(
             &session.archive_path,
             &session.entry_name,
             &session.file_path,
@@ -1120,7 +1137,7 @@ impl ArchiveApp {
             return;
         }
 
-        match rename_entry_in_zip(&archive, &from, &target) {
+        match rename_entry_in_archive(&archive, &from, &target) {
             Ok(report) => {
                 self.reload();
                 self.selection.clear();
@@ -1503,7 +1520,7 @@ impl ArchiveApp {
                     ui.add_space(6.0);
                     ui.heading(egui::RichText::new("Kein Archiv geöffnet").size(24.0));
                     ui.add_space(6.0);
-                    ui.label("Öffne ein ZIP-, 7z-, TAR-, CPIO- oder CAB-Archiv, um dessen Inhalt anzuzeigen.");
+                    ui.label("Öffne ein ZIP-, 7z-, ISO-, TAR-, CPIO- oder CAB-Archiv, um dessen Inhalt anzuzeigen.");
                     ui.add_space(18.0);
                     if inline_button(ui, &self.icons, ICON_OPEN, "📂", "Archiv öffnen").clicked()
                     {
@@ -2102,7 +2119,7 @@ impl eframe::App for ArchiveApp {
                                 egui::RichText::new(if self.archive_path.is_some() {
                                     "Dateien/Ordner hinzufügen · Archiv öffnen"
                                 } else {
-                                    "ZIP- oder 7z-Archiv öffnen"
+                                    "Archiv öffnen"
                                 })
                                 .color(egui::Color32::WHITE)
                                 .strong(),
@@ -2113,28 +2130,31 @@ impl eframe::App for ArchiveApp {
     }
 }
 
+fn create_output_path(path: &std::path::Path, format: CreateFormat) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let lower = name.to_ascii_lowercase();
+    // Längere Endungen zuerst prüfen, damit etwa .tar.gz vollständig ersetzt wird.
+    for extension in [
+        "tar.bz2", "tar.lz4", "tar.zst", "tar.gz", "tar.xz", "zip", "7z", "tar",
+    ] {
+        let suffix = format!(".{extension}");
+        if lower.ends_with(&suffix) {
+            let stem = &name[..name.len() - suffix.len()];
+            return Some(path.with_file_name(format!("{stem}.{}", format.extension())));
+        }
+    }
+    if path.extension().is_none() {
+        Some(path.with_file_name(format!("{name}.{}", format.extension())))
+    } else {
+        None
+    }
+}
+
 fn update_create_extension(window: &mut CreateArchiveWindow) {
     let path = PathBuf::from(window.output.trim());
-    if path.as_os_str().is_empty() {
-        return;
+    if let Some(updated) = create_output_path(&path, window.format) {
+        window.output = updated.display().to_string();
     }
-    let extension = window.format.extension();
-    let updated = if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z"))
-    {
-        let mut path = path;
-        path.set_extension(extension);
-        path
-    } else if path.extension().is_none() {
-        let mut path = path;
-        path.set_extension(extension);
-        path
-    } else {
-        path
-    };
-    window.output = updated.display().to_string();
 }
 
 /// Sortierbare Spaltenüberschrift mit Richtungspfeil.

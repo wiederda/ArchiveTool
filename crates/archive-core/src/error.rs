@@ -8,6 +8,8 @@ pub enum ArchiveError {
     Zip(#[from] zip::result::ZipError),
     #[error("7z-Fehler: {0}")]
     SevenZip(String),
+    #[error("ISO-Fehler: {0}")]
+    Iso(#[from] iso9660::ISOError),
     #[error("Nicht unterstütztes Archivformat: {0}")]
     UnsupportedFormat(String),
     #[error("Eintrag nicht gefunden: {0}")]
