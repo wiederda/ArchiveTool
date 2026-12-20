@@ -494,11 +494,17 @@ impl ArchiveApp {
         let mut remove_index = None;
         let mut create = false;
 
+        let screen = ctx.content_rect();
+        let max_width = (screen.width() - 32.0).clamp(200.0, 480.0);
         egui::Window::new("Neues Archiv erstellen")
             .id(egui::Id::new("create_archive_window"))
             .collapsible(false)
             .resizable(true)
-            .default_width(560.0)
+            .default_width(max_width)
+            .max_width(max_width)
+            .max_height((screen.height() - 32.0).max(160.0))
+            .constrain_to(screen)
+            .scroll([false, true])
             .show(ctx, |ui| {
                 let window = self.create_archive_window.as_mut().unwrap();
                 ui.label(egui::RichText::new("Archivformat").strong());
@@ -515,16 +521,14 @@ impl ArchiveApp {
                 }
 
                 ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Quelldateien und Ordner").strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Ordner hinzufügen …").clicked() {
-                            add_folder = true;
-                        }
-                        if ui.button("Dateien hinzufügen …").clicked() {
-                            add_files = true;
-                        }
-                    });
+                ui.label(egui::RichText::new("Quelldateien und Ordner").strong());
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Dateien hinzufügen …").clicked() {
+                        add_files = true;
+                    }
+                    if ui.button("Ordner hinzufügen …").clicked() {
+                        add_folder = true;
+                    }
                 });
 
                 egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -539,27 +543,30 @@ impl ArchiveApp {
                             .show(ui, |ui| {
                                 for (index, path) in window.inputs.iter().enumerate() {
                                     ui.horizontal(|ui| {
-                                        let glyph = if path.is_dir() { "📁" } else { "📄" };
-                                        ui.label(glyph);
                                         let name = path
                                             .file_name()
                                             .map(|name| name.to_string_lossy().into_owned())
                                             .unwrap_or_else(|| path.display().to_string());
-                                        ui.label(name);
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                if ui.small_button("Entfernen").clicked() {
-                                                    remove_index = Some(index);
-                                                }
-                                            },
-                                        );
+                                        let kind = if path.is_dir() { "Ordner" } else { "Datei" };
+                                        let label_width = (ui.available_width() - 80.0).max(20.0);
+                                        ui.add_sized(
+                                            [label_width, ui.spacing().interact_size.y],
+                                            egui::Label::new(format!("{kind} · {name}")).truncate(),
+                                        )
+                                        .on_hover_text(path.display().to_string());
+                                        if ui.small_button("Entfernen").clicked() {
+                                            remove_index = Some(index);
+                                        }
                                     });
-                                    ui.label(
-                                        egui::RichText::new(path.display().to_string())
-                                            .weak()
-                                            .small(),
-                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(path.display().to_string())
+                                                .weak()
+                                                .small(),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(path.display().to_string());
                                 }
                             });
                     }
@@ -568,34 +575,34 @@ impl ArchiveApp {
                 ui.add_space(10.0);
                 ui.label(egui::RichText::new("Zielarchiv").strong());
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut window.output).desired_width(f32::INFINITY),
-                    );
                     if ui.button("Durchsuchen …").clicked() {
                         choose_output = true;
                     }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut window.output)
+                            .desired_width(ui.available_width()),
+                    );
                 });
 
                 if let Some(error) = &window.error {
                     ui.add_space(6.0);
-                    ui.colored_label(egui::Color32::from_rgb(0xC4, 0x2B, 0x1C), error);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(error)
+                                .color(egui::Color32::from_rgb(0xC4, 0x2B, 0x1C)),
+                        )
+                        .wrap(),
+                    );
                 }
 
                 ui.add_space(12.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if filled_button(ui, "Archiv erstellen", ACCENT).clicked() {
                         create = true;
                     }
                     if ui.button("Abbrechen").clicked() {
                         close = true;
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("Format: {}", window.format.label()))
-                                .weak()
-                                .small(),
-                        );
-                    });
                 });
             });
 
