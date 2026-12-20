@@ -28,6 +28,7 @@ const ICON_ADD: u32 = 0xE8F4;
 const ICON_EXTRACT: u32 = 0xE896;
 const ICON_DELETE: u32 = 0xE74D;
 const ICON_RENAME: u32 = 0xE8AC;
+const ICON_EDIT: u32 = 0xE70F;
 const ICON_TEST: u32 = 0xE73E;
 const ICON_PROPERTIES: u32 = 0xE946;
 const ICON_THEME: u32 = 0xE706;
@@ -1189,111 +1190,128 @@ impl ArchiveApp {
                 let has_selection = !self.selection.is_empty();
                 let single_selection = self.selection.len() == 1;
 
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.spacing_mut().item_spacing.y = 6.0;
+                ui.with_layout(
+                    egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.spacing_mut().item_spacing.y = 6.0;
 
-                    toolbar_group(ui, group_fill, border, |ui| {
-                        if toolbar_button(ui, &self.icons, ICON_OPEN, "📂", "Öffnen", true)
-                            .clicked()
-                        {
-                            self.open_archive();
-                        }
-                        if toolbar_button(ui, &self.icons, ICON_CREATE, "＋", "Erstellen", true)
-                            .clicked()
-                        {
-                            self.open_create_archive_window();
-                        }
-                    });
+                        toolbar_group(ui, group_fill, border, |ui| {
+                            if toolbar_button(ui, &self.icons, ICON_OPEN, "📂", "Öffnen", true)
+                                .clicked()
+                            {
+                                self.open_archive();
+                            }
+                            if toolbar_button(ui, &self.icons, ICON_CREATE, "＋", "Erstellen", true)
+                                .clicked()
+                            {
+                                self.open_create_archive_window();
+                            }
+                        });
 
-                    toolbar_group(ui, group_fill, border, |ui| {
-                        if toolbar_button(
-                            ui,
-                            &self.icons,
-                            ICON_FILE,
-                            "📄",
-                            "Datei hinzufügen",
-                            archive_open,
-                        )
-                        .clicked()
-                        {
-                            self.add_files();
-                        }
-                        if toolbar_button(ui, &self.icons, ICON_ADD, "＋", "Ordner", archive_open)
+                        toolbar_group(ui, group_fill, border, |ui| {
+                            if toolbar_button(
+                                ui,
+                                &self.icons,
+                                ICON_FILE,
+                                "📄",
+                                "Datei hinzufügen",
+                                archive_open,
+                            )
                             .clicked()
-                        {
-                            self.add_folder();
-                        }
-                        if toolbar_button(
-                            ui,
-                            &self.icons,
-                            ICON_EXTRACT,
-                            "⬇",
-                            "Entpacken",
-                            archive_open,
-                        )
-                        .clicked()
-                        {
-                            self.extract_selected();
-                        }
-                        if toolbar_button(
-                            ui,
-                            &self.icons,
-                            ICON_FILE,
-                            "✎",
-                            "Extern bearbeiten",
-                            single_selection,
-                        )
-                        .clicked()
-                        {
-                            self.begin_external_edit();
-                        }
-                        if toolbar_button(
-                            ui,
-                            &self.icons,
-                            ICON_RENAME,
-                            "✎",
-                            "Umbenennen",
-                            single_selection,
-                        )
-                        .clicked()
-                        {
-                            self.begin_rename();
-                        }
-                        if toolbar_button(
-                            ui,
-                            &self.icons,
-                            ICON_DELETE,
-                            "🗑",
-                            "Löschen",
-                            has_selection,
-                        )
-                        .clicked()
-                        {
-                            self.request_delete();
-                        }
-                    });
+                            {
+                                self.add_files();
+                            }
+                            if toolbar_button(
+                                ui,
+                                &self.icons,
+                                ICON_ADD,
+                                "＋",
+                                "Ordner",
+                                archive_open,
+                            )
+                            .clicked()
+                            {
+                                self.add_folder();
+                            }
+                            if toolbar_button(
+                                ui,
+                                &self.icons,
+                                ICON_EXTRACT,
+                                "⬇",
+                                "Entpacken",
+                                archive_open,
+                            )
+                            .clicked()
+                            {
+                                self.extract_selected();
+                            }
+                            if toolbar_button(
+                                ui,
+                                &self.icons,
+                                ICON_EDIT,
+                                "✎",
+                                "Extern bearbeiten",
+                                single_selection,
+                            )
+                            .clicked()
+                            {
+                                self.begin_external_edit();
+                            }
+                            if toolbar_button(
+                                ui,
+                                &self.icons,
+                                ICON_RENAME,
+                                "✎",
+                                "Umbenennen",
+                                single_selection,
+                            )
+                            .clicked()
+                            {
+                                self.begin_rename();
+                            }
+                            if toolbar_button(
+                                ui,
+                                &self.icons,
+                                ICON_DELETE,
+                                "🗑",
+                                "Löschen",
+                                has_selection,
+                            )
+                            .clicked()
+                            {
+                                self.request_delete();
+                            }
+                        });
 
-                    toolbar_group(ui, group_fill, border, |ui| {
-                        if toolbar_button(ui, &self.icons, ICON_TEST, "✓", "Testen", archive_open)
+                        toolbar_group(ui, group_fill, border, |ui| {
+                            if toolbar_button(
+                                ui,
+                                &self.icons,
+                                ICON_TEST,
+                                "✓",
+                                "Testen",
+                                archive_open,
+                            )
                             .clicked()
-                        {
-                            self.run_test();
-                        }
-                        if toolbar_button(
-                            ui,
-                            &self.icons,
-                            ICON_PROPERTIES,
-                            "ℹ",
-                            "Eigenschaften",
-                            archive_open,
-                        )
-                        .clicked()
-                        {
-                            self.show_properties = true;
-                        }
-                    });
-                });
+                            {
+                                self.run_test();
+                            }
+                            if toolbar_button(
+                                ui,
+                                &self.icons,
+                                ICON_PROPERTIES,
+                                "ℹ",
+                                "Eigenschaften",
+                                archive_open,
+                            )
+                            .clicked()
+                            {
+                                self.show_properties = true;
+                            }
+                        });
+                    },
+                );
             });
     }
 
@@ -2138,51 +2156,134 @@ fn toolbar_button(
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    // Die Deaktivierung wird von egui über `disabled_alpha` abgeschwächt.
-    // Eine neutrale Textfarbe hält die Beschriftung dabei lesbar.
-    // Die Deaktivierung wird von egui über `disabled_alpha` abgeschwächt.
-    // Eine neutrale Textfarbe hält die Beschriftung dabei lesbar.
-    let color = ui.visuals().text_color();
+    ui.add_enabled_ui(enabled, |ui| {
+        let color = ui.visuals().text_color();
+        let icon = icons.family.as_ref().map(|_| {
+            ui.fonts_mut(|fonts| {
+                fonts.layout_no_wrap(icons.glyph(codepoint, fallback), icons.font(20.0), color)
+            })
+        });
+        let caption = ui.fonts_mut(|fonts| {
+            fonts.layout_no_wrap(label.to_owned(), egui::FontId::proportional(12.0), color)
+        });
+        let icon_width = icon.as_ref().map_or(24.0, |icon| icon.size().x);
+        let width = icon_width.max(caption.size().x).max(44.0) + 18.0;
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, 54.0), egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            let fill = if response.is_pointer_button_down_on() {
+                ui.visuals().widgets.active.weak_bg_fill
+            } else if response.hovered() {
+                ui.visuals().widgets.hovered.weak_bg_fill
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            ui.painter().rect_filled(rect, 7, fill);
+            let label_pos = egui::pos2(
+                rect.center().x - caption.size().x / 2.0,
+                rect.bottom() - caption.size().y - 5.0,
+            );
+            if let Some(icon) = icon {
+                let icon_pos = egui::pos2(rect.center().x - icon.size().x / 2.0, rect.top() + 5.0);
+                ui.painter().galley(icon_pos, icon, color);
+            } else {
+                paint_toolbar_icon(
+                    ui.painter(),
+                    egui::pos2(rect.center().x, rect.top() + 15.0),
+                    codepoint,
+                    color,
+                );
+            }
+            ui.painter().galley(label_pos, caption, color);
+        }
+        response.on_hover_text(label)
+    })
+    .inner
+}
 
-    let mut job = egui::text::LayoutJob {
-        halign: egui::Align::Center,
-        ..Default::default()
+/// Zeichnet einfache Symbole, wenn keine passende Symbolschrift installiert ist.
+fn paint_toolbar_icon(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    codepoint: u32,
+    color: egui::Color32,
+) {
+    let stroke = egui::Stroke::new(1.6_f32, color);
+    let point = |x: f32, y: f32| center + egui::vec2(x, y);
+    let line = |points: &[(f32, f32)]| {
+        painter.add(egui::Shape::line(
+            points.iter().map(|&(x, y)| point(x, y)).collect(),
+            stroke,
+        ));
     };
-    job.append(
-        &icons.glyph(codepoint, fallback),
-        0.0,
-        egui::TextFormat {
-            font_id: icons.font(19.0),
-            color,
-            ..Default::default()
-        },
-    );
-    job.append(
-        "\n",
-        0.0,
-        egui::TextFormat {
-            font_id: egui::FontId::proportional(3.0),
-            color: egui::Color32::TRANSPARENT,
-            ..Default::default()
-        },
-    );
-    job.append(
-        label,
-        0.0,
-        egui::TextFormat {
-            font_id: egui::FontId::proportional(10.5),
-            color,
-            ..Default::default()
-        },
-    );
-
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(job)
-            .min_size(egui::vec2(64.0, 46.0))
-            .corner_radius(7),
-    )
-    .on_hover_text(label.to_owned())
+    match codepoint {
+        ICON_OPEN | ICON_ADD => {
+            line(&[
+                (-10.0, 7.0),
+                (-10.0, -7.0),
+                (-3.0, -7.0),
+                (0.0, -4.0),
+                (9.0, -4.0),
+            ]);
+            line(&[
+                (-10.0, 7.0),
+                (8.0, 7.0),
+                (11.0, -1.0),
+                (-6.0, -1.0),
+                (-10.0, 7.0),
+            ]);
+            if codepoint == ICON_ADD {
+                line(&[(1.0, -10.0), (1.0, -4.0)]);
+                line(&[(-2.0, -7.0), (4.0, -7.0)]);
+            }
+        }
+        ICON_FILE => {
+            line(&[
+                (-7.0, 9.0),
+                (-7.0, -9.0),
+                (2.0, -9.0),
+                (8.0, -3.0),
+                (8.0, 9.0),
+                (-7.0, 9.0),
+            ]);
+            line(&[(2.0, -9.0), (2.0, -3.0), (8.0, -3.0)]);
+        }
+        ICON_CREATE => {
+            line(&[(-8.0, 0.0), (8.0, 0.0)]);
+            line(&[(0.0, -8.0), (0.0, 8.0)]);
+        }
+        ICON_EXTRACT => {
+            line(&[(0.0, -9.0), (0.0, 4.0)]);
+            line(&[(-5.0, -1.0), (0.0, 4.0), (5.0, -1.0)]);
+            line(&[(-9.0, 4.0), (-9.0, 9.0), (9.0, 9.0), (9.0, 4.0)]);
+        }
+        ICON_EDIT | ICON_RENAME => {
+            line(&[
+                (-9.0, 9.0),
+                (-7.0, 3.0),
+                (5.0, -9.0),
+                (9.0, -5.0),
+                (-3.0, 7.0),
+                (-9.0, 9.0),
+            ]);
+            line(&[(2.0, -6.0), (6.0, -2.0)]);
+        }
+        ICON_DELETE => {
+            line(&[(-7.0, -5.0), (-6.0, 9.0), (6.0, 9.0), (7.0, -5.0)]);
+            line(&[(-10.0, -6.0), (10.0, -6.0)]);
+            line(&[(-4.0, -6.0), (-3.0, -9.0), (3.0, -9.0), (4.0, -6.0)]);
+        }
+        ICON_TEST | ICON_PROPERTIES => {
+            painter.circle_stroke(center, 9.0, stroke);
+            if codepoint == ICON_TEST {
+                line(&[(-5.0, 0.0), (-1.0, 4.0), (5.0, -4.0)]);
+            } else {
+                line(&[(0.0, -1.0), (0.0, 5.0)]);
+                painter.circle_filled(point(0.0, -5.0), 1.0, color);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Kleine quadratische Symbolschaltfläche.
@@ -2283,9 +2384,11 @@ fn toolbar_group(
             bottom: 5,
         })
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 1.0;
-            ui.set_min_height(56.0);
-            ui.horizontal(|ui| add_contents(ui));
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.horizontal_top(|ui| {
+                ui.set_height(54.0);
+                add_contents(ui);
+            });
         });
 }
 
