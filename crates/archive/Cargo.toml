@@ -17,3 +17,5 @@ rust-core-platform.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rust-core-explorer.workspace = true
+serde_json = "1"
+tempfile = "3"

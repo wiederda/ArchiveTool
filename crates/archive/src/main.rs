@@ -12,6 +12,8 @@ use archive_core::{
     replace_entry_in_zip, test_archive,
 };
 use eframe::egui;
+#[cfg(windows)]
+mod explorer_settings;
 use rust_core_filesystem::size_format::format_bytes_compact;
 use rust_core_filesystem::temp::create_temp_dir;
 use rust_core_platform::os_functions::open_file;
@@ -243,6 +245,10 @@ struct ArchiveApp {
     confirm_close_edit: bool,
     allow_close: bool,
     create_archive_window: Option<CreateArchiveWindow>,
+    #[cfg(windows)]
+    show_explorer_window: bool,
+    #[cfg(windows)]
+    explorer_settings: Option<explorer_settings::ExplorerSettings>,
 }
 
 impl Default for ArchiveApp {
@@ -271,19 +277,91 @@ impl Default for ArchiveApp {
             confirm_close_edit: false,
             allow_close: false,
             create_archive_window: None,
+            #[cfg(windows)]
+            show_explorer_window: false,
+            #[cfg(windows)]
+            explorer_settings: None,
         }
     }
 }
 
 impl ArchiveApp {
     #[cfg(windows)]
-    fn update_explorer_integration(&mut self, enabled: bool) {
-        let mut backup = rust_core_explorer::AssociationBackup::new();
-        self.status = match rust_core_explorer::sync(&EXPLORER_CONFIG, enabled, false, &mut backup)
-        {
-            Ok(()) if enabled => "ArchiveTool wurde für „Öffnen mit“ registriert.".into(),
-            Ok(()) => "Die Explorer-Registrierung wurde entfernt.".into(),
-            Err(error) => format!("Explorer-Integration fehlgeschlagen: {error}"),
+    fn explorer_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_explorer_window;
+        if !open {
+            return;
+        }
+        egui::Window::new("Windows-Explorer")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                if let Some(settings) = self.explorer_settings.as_ref() {
+                    let mut open_with = settings.open_with;
+                    let mut default_app = settings.default_app;
+                    let open_changed = ui.checkbox(&mut open_with, "In „Öffnen mit“ anzeigen").changed();
+                    let default_changed = ui.checkbox(&mut default_app, "Als Standard-App registrieren").changed();
+                    if open_changed || default_changed {
+                        if open_changed && !open_with {
+                            default_app = false;
+                        } else if default_app {
+                            open_with = true;
+                        }
+                        self.update_explorer_integration(open_with, default_app);
+                    }
+                    ui.label(egui::RichText::new("Windows kann die Bestätigung der Standard-App in den Einstellungen verlangen.").small().weak());
+                }
+                ui.add_space(8.0);
+                ui.label(&self.status);
+            });
+        self.show_explorer_window = open;
+    }
+
+    #[cfg(windows)]
+    fn open_explorer_window(&mut self) {
+        self.show_explorer_window = true;
+        match explorer_settings::ExplorerSettings::load() {
+            Ok(settings) => {
+                self.explorer_settings = Some(settings);
+                self.status.clear();
+            }
+            Err(error) => {
+                self.explorer_settings = None;
+                self.status = error;
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn update_explorer_integration(&mut self, open_with: bool, default_app: bool) {
+        let Some(settings) = self.explorer_settings.as_mut() else {
+            return;
+        };
+        // Vor Änderungen prüfen, ob die bisherigen Zuordnungen gespeichert werden können.
+        if let Err(error) = settings.save() {
+            self.status =
+                format!("Explorer-Einstellungen konnten nicht gespeichert werden: {error}");
+            return;
+        }
+        let result = rust_core_explorer::sync(
+            &EXPLORER_CONFIG,
+            open_with,
+            default_app,
+            &mut settings.backup,
+        );
+        if result.is_ok() {
+            settings.open_with = open_with;
+            settings.default_app = default_app;
+        }
+        // Auch bei einem Fehler kann sync bereits Sicherungen ergänzt haben.
+        let saved = settings.save();
+        self.status = match (result, saved) {
+            (Ok(()), Ok(())) => "Explorer-Einstellungen übernommen.".into(),
+            (Err(error), Ok(())) => format!("Explorer-Integration fehlgeschlagen: {error}"),
+            (_, Err(error)) => {
+                format!("Explorer-Einstellungen konnten nicht gespeichert werden: {error}")
+            }
         };
     }
 
@@ -1309,6 +1387,12 @@ impl ArchiveApp {
                             {
                                 self.show_properties = true;
                             }
+                            #[cfg(windows)]
+                            if toolbar_button(ui, &self.icons, ICON_FOLDER, "📁", "Explorer", true)
+                                .clicked()
+                            {
+                                self.open_explorer_window();
+                            }
                         });
                     },
                 );
@@ -1359,23 +1443,6 @@ impl ArchiveApp {
                     }
                 } else {
                     ui.label("Noch kein Archiv geöffnet.");
-                }
-
-                #[cfg(windows)]
-                {
-                    ui.add_space(22.0);
-                    ui.label(
-                        egui::RichText::new("WINDOWS-EXPLORER")
-                            .size(11.0)
-                            .weak()
-                            .strong(),
-                    );
-                    if ui.button("„Öffnen mit“ hinzufügen").clicked() {
-                        self.update_explorer_integration(true);
-                    }
-                    if ui.button("Registrierung entfernen").clicked() {
-                        self.update_explorer_integration(false);
-                    }
                 }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -2018,6 +2085,8 @@ impl eframe::App for ArchiveApp {
         self.report_window(ctx);
         self.edit_session_window(ctx);
         self.create_archive_window(ctx);
+        #[cfg(windows)]
+        self.explorer_window(ctx);
         self.close_edit_warning(ctx);
 
         if hovering_files {
@@ -2217,7 +2286,7 @@ fn paint_toolbar_icon(
         ));
     };
     match codepoint {
-        ICON_OPEN | ICON_ADD => {
+        ICON_FOLDER | ICON_OPEN | ICON_ADD => {
             line(&[
                 (-10.0, 7.0),
                 (-10.0, -7.0),

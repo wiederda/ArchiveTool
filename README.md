@@ -27,8 +27,9 @@ Ein modularer Archivmanager in Rust mit getrennten Anwendungen für CLI und GUI.
   von Archiven oder Hinzufügen von Dateien und Ordnern zu ZIP.
 - GUI: Einzelne Dateien aus ZIP temporär im Standardeditor bearbeiten und nach
   ausdrücklicher Bestätigung geprüft ins Archiv übernehmen.
-- GUI: Unter Windows kann „Öffnen mit“ über die Seitenleiste hinzugefügt
-  und wieder entfernt werden. Die Standard-App bleibt unverändert.
+- GUI: Unter Windows öffnet der Ribbon-Button „Explorer“ zwei Checkboxen für
+  „Öffnen mit“ und die Standardzuordnung. Windows kann eine Bestätigung in den
+  Standard-App-Einstellungen verlangen.
 - Die GUI speichert die sortierte und gefilterte Ansicht bis zur nächsten
   Änderung der Suche, Sortierung oder Archivliste.
 - CLI: `list`, `extract`, `create`, `add`, `rename`, `replace`, `delete`,
