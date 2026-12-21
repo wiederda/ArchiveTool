@@ -1,110 +1,81 @@
 # ArchiveTool
 
-Ein modularer Archivmanager in Rust mit getrennten Anwendungen für CLI und GUI.
+ArchiveTool ist ein Archivmanager mit grafischer Oberfläche und Kommandozeile. Damit können Sie Archive öffnen, Inhalte ansehen und Dateien entpacken. ZIP-, 7z- und TAR-Archive lassen sich auch erstellen und bearbeiten.
 
-## Komponenten
+## Starten
 
-- `archive-core`: gemeinsame Archivfunktionen
-- `archive-cli`: Kommandozeilenprogramm
-- `archive`: grafischer Archivmanager auf Basis von egui/eframe
+Öffnen Sie die grafische Anwendung. Wenn Sie das Programm aus dem Quellcode starten, führen Sie im Projektordner `cargo run -p archive` aus. Ein Archiv lässt sich direkt mitgeben, zum Beispiel `cargo run -p archive -- beispiel.zip`.
 
-## Aktueller Stand (0.2.0)
+## Ein Archiv öffnen und entpacken
 
-- ZIP: Archiv öffnen, Einträge auflisten, einzelne Dateien, Auswahlen oder das
-  gesamte Archiv extrahieren, ZIP und 7z erstellen, Dateien hinzufügen/ersetzen,
-  Einträge umbenennen/löschen und Integrität testen.
-- 7z: Archive erstellen, öffnen, prüfen und entpacken. Dateien und Ordner
-  lassen sich hinzufügen, ersetzen, umbenennen und löschen.
-- ISO 9660: Archive öffnen, auflisten, prüfen und vollständig oder teilweise
-  entpacken. Angezeigt werden die Namen aus dem primären ISO-9660-Verzeichnis.
-  Joliet und Rock Ridge werden derzeit nicht ausgewertet.
-- TAR und TAR.GZ: Archive öffnen, Einträge auflisten, Dateien, Auswahlen oder
-  das gesamte Archiv extrahieren und Integrität testen.
-- TAR.BZ2, TAR.XZ, TAR.ZST und TAR.LZ4: Archive öffnen, Einträge auflisten,
-  Dateien, Auswahlen oder das gesamte Archiv extrahieren und Integrität testen.
-- CPIO (newc) und CAB (MSZIP/LZX): Archive öffnen, Einträge auflisten,
-  Dateien, Auswahlen oder das gesamte Archiv extrahieren und Integrität testen.
-- GUI: Office-Ribbon mit Icons, Mehrfachauswahl (Strg/Umschalt),
-  Kontextmenü, sortierbare Spalten, Entpacken, Hinzufügen, Umbenennen,
-  Löschen mit Bestätigung, Testen, Eigenschaften und Drag & Drop zum Öffnen
-  von Archiven oder Hinzufügen von Dateien und Ordnern zu ZIP, 7z und TAR.
-- GUI: Einzelne Dateien aus ZIP, 7z und TAR temporär im Standardeditor bearbeiten und nach
-  ausdrücklicher Bestätigung geprüft ins Archiv übernehmen.
-- GUI: Unter Windows öffnet der Ribbon-Button „Explorer“ zwei Checkboxen für
-  „Öffnen mit“ und die Standardzuordnung. Windows kann eine Bestätigung in den
-  Standard-App-Einstellungen verlangen.
-- Die GUI speichert die sortierte und gefilterte Ansicht bis zur nächsten
-  Änderung der Suche, Sortierung oder Archivliste.
-- CLI: `list`, `extract`, `create`, `add`, `rename`, `replace`, `delete`,
-  `test`, `info`.
+1. Klicken Sie auf **Öffnen** und wählen Sie ein Archiv aus. Sie können eine Archivdatei auch in das Fenster ziehen.
+2. Markieren Sie die gewünschten Einträge. Mit Strg wählen Sie einzelne Einträge zusätzlich aus, mit Umschalt einen zusammenhängenden Bereich.
+3. Klicken Sie auf **Entpacken** und wählen Sie den Zielordner.
 
-TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST und TAR.LZ4 können erstellt und
-bearbeitet werden. Änderungen an TAR und 7z schreiben das Archiv vollständig
-neu. Verschlüsselte 7z-Archive und 7z-Archive mit Anti-Einträgen können
-derzeit nicht bearbeitet werden. Erweiterte TAR-Metadaten können beim
-Neuschreiben verloren gehen.
+Mit **Testen** prüfen Sie das Archiv. **Eigenschaften** zeigt Informationen zum geöffneten Archiv.
 
-## Voraussetzungen
+Enthält ein Archiv ein weiteres Archiv, öffnen Sie es per Doppelklick. Verschachtelte Archive werden schreibgeschützt geöffnet. Mit **Zurück** gelangen Sie zum übergeordneten Archiv.
 
-- Rust stable mit Edition 2024
-- Unter Linux gegebenenfalls Systempakete für die Fenster-/Grafikbibliotheken von eframe
-- Unter Windows ein Ressourcencompiler für die Programm-Icons. Der Build sucht
-  das Windows SDK für MSVC oder verwendet `windres` für GNU. Bei Bedarf kann
-  `RC` auf den Compilerpfad gesetzt werden.
+## Ein Archiv erstellen
 
-## Bauen
+1. Klicken Sie auf **Erstellen**.
+2. Fügen Sie im Fenster **Neues Archiv erstellen** Dateien oder Ordner hinzu.
+3. Legen Sie den Namen und Speicherort sowie das Archivformat fest.
+4. Klicken Sie auf **Archiv erstellen**.
+
+## Inhalte ändern
+
+Öffnen Sie ein bearbeitbares Archiv. Über die Schaltflächen können Sie Dateien und Ordner hinzufügen. Sie können Dateien und Ordner auch in das Fenster ziehen.
+
+- **Umbenennen** ändert den Namen des ausgewählten Eintrags.
+- **Löschen** entfernt ausgewählte Einträge nach einer Bestätigung.
+- **Extern bearbeiten** öffnet eine ausgewählte Datei im Standardprogramm. Speichern Sie die Datei dort und bestätigen Sie anschließend in ArchiveTool die Übernahme.
+
+Bei 7z und TAR wird das Archiv für Änderungen vollständig neu geschrieben. Erweiterte TAR-Metadaten können dabei verloren gehen. Verschlüsselte 7z-Archive und 7z-Archive mit Anti-Einträgen können derzeit nicht bearbeitet werden.
+
+## Windows-Explorer einrichten
+
+Klicken Sie unter Windows auf **Explorer**. Im Fenster **Windows-Explorer** können Sie **In „Öffnen mit“ anzeigen** und **Als Standard-App registrieren** auswählen. Windows kann eine zusätzliche Bestätigung in den Standard-App-Einstellungen verlangen. Bei mehrteiligen Endungen wie `.tar.gz` hängt die Zuordnung auch von der letzten Endung ab.
+
+## Unterstützte Formate
+
+| Format | Öffnen und entpacken | Erstellen und bearbeiten |
+| --- | --- | --- |
+| ZIP, 7z | Ja | Ja |
+| TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST, TAR.LZ4 | Ja | Ja |
+| ISO 9660 | Ja | Nein |
+
+Bei ISO-Dateien werden die Namen aus dem primären ISO-9660-Verzeichnis angezeigt. Joliet und Rock Ridge werden derzeit nicht ausgewertet.
+
+## Kommandozeile
+
+Die folgenden Beispiele starten das Programm aus dem Projektordner. Bei einem bereits gebauten Programm können Sie stattdessen `archive-cli` verwenden.
+
+```bash
+cargo run -p archive-cli -- list beispiel.zip
+cargo run -p archive-cli -- extract beispiel.zip --output ./ausgabe
+cargo run -p archive-cli -- extract beispiel.zip --entry ordner/datei.txt --output ./ausgabe
+cargo run -p archive-cli -- create neu.zip ./datei.txt ./ordner
+cargo run -p archive-cli -- add neu.zip ./weitere-datei.txt
+cargo run -p archive-cli -- rename neu.zip datei.txt neu.txt
+cargo run -p archive-cli -- replace neu.zip neu.txt ./aktualisiert.txt
+cargo run -p archive-cli -- delete neu.zip neu.txt
+cargo run -p archive-cli -- test neu.zip
+cargo run -p archive-cli -- info neu.zip
+```
+
+Ohne `--entry` wird das gesamte Archiv entpackt. Für mehrere Einträge wiederholen Sie `--entry`. Hilfe erhalten Sie mit `cargo run -p archive-cli -- --help` oder beispielsweise `cargo run -p archive-cli -- extract --help`.
+
+## Aus dem Quellcode bauen
+
+Sie benötigen eine aktuelle stabile Rust-Version mit Unterstützung für Edition 2024. Unter Linux können zusätzlich Systempakete für die Fenster- und Grafikbibliotheken erforderlich sein. Unter Windows wird für die Programm-Icons ein Ressourcencompiler benötigt. Der Build sucht das Windows SDK für MSVC oder verwendet `windres` für GNU. Bei Bedarf können Sie den Compilerpfad über `RC` angeben.
 
 ```bash
 cargo build --workspace --release
 ```
 
-## CLI
+Die Programme liegen anschließend unter `target/release` als `archive` und `archive-cli`, unter Windows mit der Endung `.exe`.
 
-```bash
-cargo run -p archive-cli -- list beispiel.zip
-cargo run -p archive-cli -- list beispiel.tar.gz
-cargo run -p archive-cli -- list beispiel.cpio
-cargo run -p archive-cli -- list beispiel.cab
-cargo run -p archive-cli -- extract beispiel.zip --entry config/settings.ini --output ./output
-cargo run -p archive-cli -- extract beispiel.zip --output ./output
-cargo run -p archive-cli -- extract beispiel.tar.gz --output ./output
-cargo run -p archive-cli -- create neu.zip ./datei.txt ./ordner
-cargo run -p archive-cli -- create neu.7z ./datei.txt ./ordner
-cargo run -p archive-cli -- create neu.tar.zst ./datei.txt ./ordner
-cargo run -p archive-cli -- list image.iso
-cargo run -p archive-cli -- extract image.iso --output ./output
-cargo run -p archive-cli -- add neu.zip ./weitere-datei.txt
-cargo run -p archive-cli -- rename neu.zip ordner/alt.txt ordner/neu.txt
-cargo run -p archive-cli -- replace neu.zip ordner/neu.txt ./aktualisiert.txt
-cargo run -p archive-cli -- delete neu.zip datei.txt
-cargo run -p archive-cli -- test neu.zip
-cargo run -p archive-cli -- info neu.zip
-```
+Verwenden Sie bei unbekannten Archiven möglichst eine vertrauenswürdige Quelle und prüfen Sie den verfügbaren Speicherplatz vor dem Entpacken. ArchiveTool befindet sich in der Entwicklung.
 
-Mehrere Einträge lassen sich mit wiederholtem `--entry` auswählen. Ohne
-`--entry` wird das gesamte Archiv entpackt.
-
-## GUI
-
-```bash
-cargo run -p archive
-```
-
-Ein optional übergebener Archivpfad wird beim Start geöffnet:
-
-```bash
-cargo run -p archive -- beispiel.zip
-```
-
-Archive innerhalb eines Archivs lassen sich per Doppelklick öffnen. Mit
-„Zurück“ gelangt man zum übergeordneten Archiv. Verschachtelte Archive werden
-temporär und schreibgeschützt geöffnet.
-
-Die Explorer-Registrierung verwendet die Dateiendungen `zip`, `7z`, `iso`, `tar`,
-`tgz`, `tbz2`, `tbz`, `txz`, `tzst`, `tlz4`, `cpio` und `cab`.
-Bei mehrteiligen Endungen wie `.tar.gz` kann die Auswahl über „Öffnen mit“
-von der Windows-Zuordnung für die letzte Endung abhängen.
-
-## Sicherheitshinweis
-
-Die Extraktion prüft Archivpfade gegen Path Traversal. Die erste Version ist ein Entwicklungsstand und sollte noch nicht als Ersatz für etablierte Archivmanager mit beliebigen nicht vertrauenswürdigen Archiven eingesetzt werden. Größenlimits, umfangreiche Fuzz-Tests und weitere Schutzmaßnahmen sind noch auszubauen.
+Technische Änderungen stehen in [CHANGES.md](CHANGES.md).
