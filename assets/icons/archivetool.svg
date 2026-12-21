@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#238FE3"/>
+      <stop offset="1" stop-color="#0A4E8C"/>
+    </linearGradient>
+    <linearGradient id="folder" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E6F1FA"/>
+    </linearGradient>
+    <linearGradient id="zipper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1478C8"/>
+      <stop offset="1" stop-color="#0A4E8C"/>
+    </linearGradient>
+  </defs>
+
+  <!-- App tile -->
+  <rect x="12" y="12" width="232" height="232" rx="56" fill="url(#tile)"/>
+  <rect x="13.5" y="13.5" width="229" height="229" rx="54.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="3"/>
+  <path d="M68 12h120a56 56 0 0 1 56 56v12C212 60 172 46 128 46S44 60 12 80V68a56 56 0 0 1 56-56z" fill="#FFFFFF" fill-opacity="0.10"/>
+
+  <!-- Folder with zipper -->
+  <path d="M48 108c0-13 10-24 23-24h38c7 0 14 3 18 9l8 11h50c13 0 23 11 23 24v60c0 13-10 24-23 24H71c-13 0-23-11-23-24v-80z" fill="url(#folder)"/>
+  <path d="M48 146h160v42c0 13-10 24-23 24H71c-13 0-23-11-23-24v-42z" fill="#DCEBF8" fill-opacity="0.55"/>
+
+  <!-- Zipper track, teeth and slider -->
+  <rect x="124" y="98" width="8" height="96" rx="4" fill="url(#zipper)"/>
+  <g fill="#0F6CBD">
+    <rect x="111" y="112" width="15" height="4.5" rx="2.25"/>
+    <rect x="130" y="126" width="15" height="4.5" rx="2.25"/>
+    <rect x="111" y="140" width="15" height="4.5" rx="2.25"/>
+    <rect x="130" y="154" width="15" height="4.5" rx="2.25"/>
+    <rect x="111" y="168" width="15" height="4.5" rx="2.25"/>
+    <rect x="130" y="182" width="15" height="4.5" rx="2.25"/>
+  </g>
+  <rect x="112" y="82" width="32" height="20" rx="8" fill="#0F6CBD"/>
+  <rect x="123" y="97" width="10" height="25" rx="5" fill="url(#zipper)"/>
+  <circle cx="128" cy="92" r="3.5" fill="#FFFFFF" fill-opacity="0.85"/>
+</svg>
