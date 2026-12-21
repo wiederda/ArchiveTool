@@ -3,6 +3,7 @@ name = "archive-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "../../build/windows_icon.rs"
 
 [[bin]]
 name = "archive-cli"

@@ -3,6 +3,7 @@ name = "archive"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "../../build/windows_icon.rs"
 
 [[bin]]
 name = "archive"
@@ -14,8 +15,8 @@ eframe.workspace = true
 rfd.workspace = true
 rust-core-filesystem.workspace = true
 rust-core-platform.workspace = true
+tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 rust-core-explorer.workspace = true
 serde_json = "1"
-tempfile = "3"

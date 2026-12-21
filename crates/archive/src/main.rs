@@ -37,6 +37,8 @@ const ICON_THEME: u32 = 0xE706;
 const ICON_MOON: u32 = 0xE708;
 const ICON_SEARCH: u32 = 0xE721;
 
+const APP_ICON: &[u8] = include_bytes!("../../../assets/icons/archivetool.png");
+
 #[cfg(windows)]
 const EXPLORER_CONFIG: rust_core_explorer::AssociationConfig<'static> =
     rust_core_explorer::AssociationConfig {
@@ -53,11 +55,15 @@ const EXPLORER_CONFIG: rust_core_explorer::AssociationConfig<'static> =
 const ICON_FAMILY: &str = "segoe_icons";
 
 fn main() -> eframe::Result<()> {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1120.0, 720.0])
+        .with_min_inner_size([760.0, 520.0])
+        .with_title("ArchiveTool");
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(APP_ICON) {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1120.0, 720.0])
-            .with_min_inner_size([760.0, 520.0])
-            .with_title("Archive"),
+        viewport,
         ..Default::default()
     };
 
@@ -82,10 +88,20 @@ fn main() -> eframe::Result<()> {
 #[derive(Default)]
 struct Icons {
     family: Option<egui::FontFamily>,
+    logo: Option<egui::TextureHandle>,
 }
 
 impl Icons {
     fn install(ctx: &egui::Context) -> Self {
+        let logo = eframe::icon_data::from_png_bytes(APP_ICON)
+            .ok()
+            .map(|icon| {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                );
+                ctx.load_texture("archivetool_logo", image, egui::TextureOptions::LINEAR)
+            });
         #[cfg(target_os = "windows")]
         {
             let fonts_dir = std::env::var_os("WINDIR")
@@ -110,12 +126,13 @@ impl Icons {
                 ctx.set_fonts(definitions);
                 return Self {
                     family: Some(egui::FontFamily::Name(ICON_FAMILY.into())),
+                    logo,
                 };
             }
         }
 
         let _ = ctx;
-        Self::default()
+        Self { family: None, logo }
     }
 
     fn glyph(&self, codepoint: u32, fallback: &'static str) -> String {
@@ -157,6 +174,7 @@ enum SortColumn {
 /// Aktionen aus dem Kontextmenü der Dateiliste.
 #[derive(Debug, Clone, Copy)]
 enum RowAction {
+    OpenNested,
     Extract,
     Edit,
     Rename,
@@ -245,8 +263,14 @@ struct EntryView {
     indices: Vec<usize>,
 }
 
+struct NestedArchive {
+    parent: PathBuf,
+    _temp: tempfile::TempDir,
+}
+
 struct ArchiveApp {
     archive_path: Option<PathBuf>,
+    nested_archives: Vec<NestedArchive>,
     entries: Vec<ArchiveEntry>,
     entry_view: Option<EntryView>,
     entries_size: u64,
@@ -279,6 +303,7 @@ impl Default for ArchiveApp {
     fn default() -> Self {
         Self {
             archive_path: None,
+            nested_archives: Vec::new(),
             entries: Vec::new(),
             entry_view: None,
             entries_size: 0,
@@ -390,13 +415,19 @@ impl ArchiveApp {
     }
 
     fn open_archive_path(&mut self, path: PathBuf) {
+        if self.load_archive(path) {
+            self.nested_archives.clear();
+        }
+    }
+
+    fn load_archive(&mut self, path: PathBuf) -> bool {
         if self
             .edit_session
             .as_ref()
             .is_some_and(|session| session.archive_path != path)
         {
             self.status = "Bitte zuerst die offene Bearbeitung übernehmen oder verwerfen.".into();
-            return;
+            return false;
         }
         match list_entries(&path) {
             Ok(entries) => {
@@ -412,8 +443,74 @@ impl ArchiveApp {
                         .and_then(|n| n.to_str())
                         .unwrap_or("Archiv")
                 );
+                true
             }
-            Err(error) => self.status = format!("Archiv konnte nicht geöffnet werden: {error}"),
+            Err(error) => {
+                self.status = format!("Archiv konnte nicht geöffnet werden: {error}");
+                false
+            }
+        }
+    }
+
+    fn open_nested_archive(&mut self, index: usize) {
+        if self.edit_session.is_some() {
+            self.status = "Bitte zuerst die offene Bearbeitung übernehmen oder verwerfen.".into();
+            return;
+        }
+        let Some(parent) = self.archive_path.clone() else {
+            return;
+        };
+        let Some(entry) = self.entries.get(index) else {
+            return;
+        };
+        if entry.is_directory || !is_archive_name(&entry.name) {
+            return;
+        }
+        let name = entry.name.clone();
+        let temp = match tempfile::Builder::new()
+            .prefix("archivetool-nested-")
+            .tempdir()
+        {
+            Ok(temp) => temp,
+            Err(error) => {
+                self.status = format!("Temporärer Ordner konnte nicht erstellt werden: {error}");
+                return;
+            }
+        };
+        if let Err(error) = extract_entry(&parent, &name, temp.path()) {
+            self.status = format!("Archiv konnte nicht entpackt werden: {error}");
+            return;
+        }
+        let path = temp.path().join(name.replace('\\', "/"));
+        if self.load_archive(path) {
+            self.nested_archives.push(NestedArchive {
+                parent,
+                _temp: temp,
+            });
+            self.status = "Verschachteltes Archiv geöffnet · Nur Lesezugriff".into();
+        }
+    }
+
+    fn leave_nested_archive(&mut self) {
+        let Some(parent) = self
+            .nested_archives
+            .last()
+            .map(|frame| frame.parent.clone())
+        else {
+            return;
+        };
+        if self.load_archive(parent) {
+            self.nested_archives.pop();
+            self.update_entry_view();
+        }
+    }
+
+    fn nested_read_only(&mut self) -> bool {
+        if self.nested_archives.is_empty() {
+            false
+        } else {
+            self.status = "Verschachtelte Archive werden schreibgeschützt geöffnet.".into();
+            true
         }
     }
 
@@ -683,6 +780,7 @@ impl ArchiveApp {
         match creation {
             Ok(()) => match list_entries(&output) {
                 Ok(entries) => {
+                    self.nested_archives.clear();
                     self.archive_path = Some(output.clone());
                     self.set_entries(entries);
                     self.selection.clear();
@@ -820,6 +918,9 @@ impl ArchiveApp {
     }
 
     fn can_update_archive(&mut self) -> bool {
+        if self.nested_read_only() {
+            return false;
+        }
         if self.edit_session.is_some() {
             self.status = "Bitte zuerst die offene Bearbeitung übernehmen oder verwerfen.".into();
             return false;
@@ -864,6 +965,9 @@ impl ArchiveApp {
     }
 
     fn request_delete(&mut self) {
+        if self.nested_read_only() {
+            return;
+        }
         if self.selection.is_empty() {
             self.status = "Bitte zuerst Einträge auswählen.".into();
             return;
@@ -872,6 +976,9 @@ impl ArchiveApp {
     }
 
     fn perform_delete(&mut self) {
+        if self.nested_read_only() {
+            return;
+        }
         if self.edit_session.is_some() {
             self.status = "Bitte zuerst die offene Bearbeitung übernehmen oder verwerfen.".into();
             return;
@@ -983,6 +1090,9 @@ impl ArchiveApp {
     }
 
     fn begin_rename(&mut self) {
+        if self.nested_read_only() {
+            return;
+        }
         if self.selection.is_empty() {
             self.status = "Bitte zuerst einen Eintrag auswählen.".into();
             return;
@@ -1018,6 +1128,9 @@ impl ArchiveApp {
     }
 
     fn begin_external_edit(&mut self) {
+        if self.nested_read_only() {
+            return;
+        }
         if self.edit_session.is_some() {
             self.status = "Bitte zuerst die offene Bearbeitung übernehmen oder verwerfen.".into();
             return;
@@ -1123,6 +1236,9 @@ impl ArchiveApp {
     }
 
     fn perform_rename(&mut self) {
+        if self.nested_read_only() {
+            return;
+        }
         if self.edit_session.is_some() {
             self.rename_error =
                 Some("Bitte zuerst die offene Bearbeitung übernehmen oder verwerfen.".into());
@@ -1218,19 +1334,18 @@ impl ArchiveApp {
                 ui.horizontal(|ui| {
                     let (logo, _) =
                         ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(logo, egui::CornerRadius::same(9), ACCENT);
-                    ui.painter().text(
-                        logo.center(),
-                        egui::Align2::CENTER_CENTER,
-                        self.icons.glyph(ICON_FOLDER, "▦"),
-                        self.icons.font(19.0),
-                        egui::Color32::WHITE,
-                    );
+                    if let Some(texture) = &self.icons.logo {
+                        ui.painter().image(
+                            texture.id(),
+                            logo,
+                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                            egui::Color32::WHITE,
+                        );
+                    }
 
                     ui.add_space(10.0);
                     ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("Archive").size(16.0).strong());
+                        ui.label(egui::RichText::new("ArchiveTool").size(16.0).strong());
                         ui.label(
                             egui::RichText::new(
                                 self.archive_name().unwrap_or("Kein Archiv geöffnet"),
@@ -1289,8 +1404,9 @@ impl ArchiveApp {
                 ui.add_space(4.0);
 
                 let archive_open = self.archive_path.is_some();
-                let has_selection = !self.selection.is_empty();
-                let single_selection = self.selection.len() == 1;
+                let archive_editable = archive_open && self.nested_archives.is_empty();
+                let has_selection = !self.selection.is_empty() && archive_editable;
+                let single_selection = self.selection.len() == 1 && archive_editable;
 
                 ui.with_layout(
                     egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
@@ -1318,7 +1434,7 @@ impl ArchiveApp {
                                 ICON_FILE,
                                 "📄",
                                 "Datei hinzufügen",
-                                archive_open,
+                                archive_editable,
                             )
                             .clicked()
                             {
@@ -1330,7 +1446,7 @@ impl ArchiveApp {
                                 ICON_ADD,
                                 "＋",
                                 "Ordner",
-                                archive_open,
+                                archive_editable,
                             )
                             .clicked()
                             {
@@ -1509,9 +1625,15 @@ impl ArchiveApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
+                if !self.nested_archives.is_empty() && ui.button("← Zurück").clicked() {
+                    self.leave_nested_archive();
+                }
                 ui.heading("Archivinhalt");
                 if let Some(name) = self.archive_name() {
                     ui.label(egui::RichText::new(name).weak());
+                }
+                if !self.nested_archives.is_empty() {
+                    ui.label(egui::RichText::new("Nur Lesezugriff").weak());
                 }
             });
             ui.add_space(8.0);
@@ -1642,6 +1764,12 @@ impl ArchiveApp {
                                             .selectable_label(selected, job)
                                             .on_hover_text(entry.name.clone());
                                         response.context_menu(|ui| {
+                                            if !entry.is_directory && is_archive_name(&entry.name)
+                                                && ui.button("Archiv öffnen").clicked()
+                                            {
+                                                row_action = Some((RowAction::OpenNested, index));
+                                                ui.close();
+                                            }
                                             if ui.button("Entpacken").clicked() {
                                                 row_action = Some((RowAction::Extract, index));
                                                 ui.close();
@@ -1672,7 +1800,15 @@ impl ArchiveApp {
                                                 ui.close();
                                             }
                                         });
-                                        if response.clicked() {
+                                        let size = ui.add(egui::Label::new(format_bytes_compact(entry.size)).sense(egui::Sense::click()));
+                                        let compressed = ui.add(egui::Label::new(
+                                            entry.compressed_size.map(format_bytes_compact).unwrap_or_else(|| "–".to_string()),
+                                        ).sense(egui::Sense::click()));
+                                        let kind = ui.add(egui::Label::new(if entry.is_directory { "Ordner" } else { "Datei" }).sense(egui::Sense::click()));
+                                        let response = response.union(size).union(compressed).union(kind);
+                                        if response.double_clicked() && !entry.is_directory && is_archive_name(&entry.name) {
+                                            row_action = Some((RowAction::OpenNested, index));
+                                        } else if response.clicked() {
                                             let (shift, toggle) = ui.input(|input| {
                                                 (
                                                     input.modifiers.shift,
@@ -1688,18 +1824,6 @@ impl ArchiveApp {
                                             };
                                             clicked = Some((index, kind));
                                         }
-                                        ui.label(format_bytes_compact(entry.size));
-                                        ui.label(
-                                            entry
-                                                .compressed_size
-                                                .map(format_bytes_compact)
-                                                .unwrap_or_else(|| "–".to_string()),
-                                        );
-                                        ui.label(if entry.is_directory {
-                                            "Ordner"
-                                        } else {
-                                            "Datei"
-                                        });
                                         ui.end_row();
                                     }
 
@@ -1719,6 +1843,7 @@ impl ArchiveApp {
                                             self.apply_click(index, ClickKind::Single);
                                         }
                                         match action {
+                                            RowAction::OpenNested => self.open_nested_archive(index),
                                             RowAction::Extract => self.extract_selected(),
                                             RowAction::Edit => self.begin_external_edit(),
                                             RowAction::Rename => self.begin_rename(),
@@ -2137,6 +2262,19 @@ impl eframe::App for ArchiveApp {
     }
 }
 
+fn is_archive_name(name: &str) -> bool {
+    let path = std::path::Path::new(name);
+    TarCompression::from_path(path).is_some()
+        || path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                ["zip", "7z", "iso", "cpio", "cab"]
+                    .iter()
+                    .any(|supported| ext.eq_ignore_ascii_case(supported))
+            })
+}
+
 fn create_output_path(path: &std::path::Path, format: CreateFormat) -> Option<PathBuf> {
     let name = path.file_name()?.to_str()?;
     let lower = name.to_ascii_lowercase();
@@ -2545,6 +2683,30 @@ mod entry_view_tests {
             compressed_size: None,
             is_directory: false,
         }
+    }
+
+    #[test]
+    fn opens_nested_archives_and_returns_to_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("note.txt");
+        std::fs::write(&source, "hello").unwrap();
+        let inner = temp.path().join("inner.zip");
+        archive_core::create_zip(&inner, &[source]).unwrap();
+        let outer = temp.path().join("outer.zip");
+        archive_core::create_zip(&outer, &[inner]).unwrap();
+
+        let mut app = ArchiveApp::default();
+        app.open_archive_path(outer.clone());
+        app.open_nested_archive(0);
+        assert_eq!(app.nested_archives.len(), 1);
+        assert_eq!(app.entries[0].name, "note.txt");
+        let extracted = app.archive_path.clone().unwrap();
+        assert!(extracted.exists());
+        assert!(!app.can_update_archive());
+        app.leave_nested_archive();
+        assert_eq!(app.archive_path.as_ref(), Some(&outer));
+        assert!(app.nested_archives.is_empty());
+        assert!(!extracted.exists());
     }
 
     #[test]

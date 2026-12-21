@@ -48,6 +48,9 @@ Neuschreiben verloren gehen.
 
 - Rust stable mit Edition 2024
 - Unter Linux gegebenenfalls Systempakete für die Fenster-/Grafikbibliotheken von eframe
+- Unter Windows ein Ressourcencompiler für die Programm-Icons. Der Build sucht
+  das Windows SDK für MSVC oder verwendet `windres` für GNU. Bei Bedarf kann
+  `RC` auf den Compilerpfad gesetzt werden.
 
 ## Bauen
 
@@ -92,6 +95,10 @@ Ein optional übergebener Archivpfad wird beim Start geöffnet:
 ```bash
 cargo run -p archive -- beispiel.zip
 ```
+
+Archive innerhalb eines Archivs lassen sich per Doppelklick öffnen. Mit
+„Zurück“ gelangt man zum übergeordneten Archiv. Verschachtelte Archive werden
+temporär und schreibgeschützt geöffnet.
 
 Die Explorer-Registrierung verwendet die Dateiendungen `zip`, `7z`, `iso`, `tar`,
 `tgz`, `tbz2`, `tbz`, `txz`, `tzst`, `tlz4`, `cpio` und `cab`.
