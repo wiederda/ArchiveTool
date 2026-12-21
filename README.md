@@ -2,9 +2,14 @@
 
 ArchiveTool ist ein Archivmanager mit grafischer Oberfläche und Kommandozeile. Damit können Sie Archive öffnen, Inhalte ansehen und Dateien entpacken. ZIP-, 7z- und TAR-Archive lassen sich auch erstellen und bearbeiten.
 
-## Starten
+## Herunterladen und starten
 
-Öffnen Sie die grafische Anwendung. Wenn Sie das Programm aus dem Quellcode starten, führen Sie im Projektordner `cargo run -p archive` aus. Ein Archiv lässt sich direkt mitgeben, zum Beispiel `cargo run -p archive -- beispiel.zip`.
+1. Öffnen Sie die [GitHub Releases](https://github.com/wiederda/ArchiveTool/releases).
+2. Laden Sie beim gewünschten Release die Datei für Ihr Betriebssystem herunter.
+3. Entpacken Sie den Download, falls er als ZIP-Datei vorliegt.
+4. Starten Sie die grafische Anwendung `archive` (unter Windows `archive.exe`).
+
+Sie können auch ein Archiv übergeben, zum Beispiel `archive beispiel.zip`. Unter Windows können Sie die Dateizuordnung anschließend über **Explorer** einrichten.
 
 ## Ein Archiv öffnen und entpacken
 
@@ -49,32 +54,22 @@ Bei ISO-Dateien werden die Namen aus dem primären ISO-9660-Verzeichnis angezeig
 
 ## Kommandozeile
 
-Die folgenden Beispiele starten das Programm aus dem Projektordner. Bei einem bereits gebauten Programm können Sie stattdessen `archive-cli` verwenden.
+Starten Sie `archive-cli` aus dem entpackten Release-Ordner oder über den vollständigen Dateipfad. Unter Windows heißt das Programm `archive-cli.exe`. Die Beispiele setzen voraus, dass das Programm über seinen Namen erreichbar ist. In PowerShell verwenden Sie im Release-Ordner beispielsweise `.\archive-cli.exe list beispiel.zip`. Unter Linux können Sie dort `./archive-cli` verwenden.
 
 ```bash
-cargo run -p archive-cli -- list beispiel.zip
-cargo run -p archive-cli -- extract beispiel.zip --output ./ausgabe
-cargo run -p archive-cli -- extract beispiel.zip --entry ordner/datei.txt --output ./ausgabe
-cargo run -p archive-cli -- create neu.zip ./datei.txt ./ordner
-cargo run -p archive-cli -- add neu.zip ./weitere-datei.txt
-cargo run -p archive-cli -- rename neu.zip datei.txt neu.txt
-cargo run -p archive-cli -- replace neu.zip neu.txt ./aktualisiert.txt
-cargo run -p archive-cli -- delete neu.zip neu.txt
-cargo run -p archive-cli -- test neu.zip
-cargo run -p archive-cli -- info neu.zip
+archive-cli list beispiel.zip
+archive-cli extract beispiel.zip --output ./ausgabe
+archive-cli extract beispiel.zip --entry ordner/datei.txt --output ./ausgabe
+archive-cli create neu.zip ./datei.txt ./ordner
+archive-cli add neu.zip ./weitere-datei.txt
+archive-cli rename neu.zip datei.txt neu.txt
+archive-cli replace neu.zip neu.txt ./aktualisiert.txt
+archive-cli delete neu.zip neu.txt
+archive-cli test neu.zip
+archive-cli info neu.zip
 ```
 
-Ohne `--entry` wird das gesamte Archiv entpackt. Für mehrere Einträge wiederholen Sie `--entry`. Hilfe erhalten Sie mit `cargo run -p archive-cli -- --help` oder beispielsweise `cargo run -p archive-cli -- extract --help`.
-
-## Aus dem Quellcode bauen
-
-Sie benötigen eine aktuelle stabile Rust-Version mit Unterstützung für Edition 2024. Unter Linux können zusätzlich Systempakete für die Fenster- und Grafikbibliotheken erforderlich sein. Unter Windows wird für die Programm-Icons ein Ressourcencompiler benötigt. Der Build sucht das Windows SDK für MSVC oder verwendet `windres` für GNU. Bei Bedarf können Sie den Compilerpfad über `RC` angeben.
-
-```bash
-cargo build --workspace --release
-```
-
-Die Programme liegen anschließend unter `target/release` als `archive` und `archive-cli`, unter Windows mit der Endung `.exe`.
+Ohne `--entry` wird das gesamte Archiv entpackt. Für mehrere Einträge wiederholen Sie `--entry`. Hilfe erhalten Sie mit `archive-cli --help` oder beispielsweise `archive-cli extract --help`.
 
 Verwenden Sie bei unbekannten Archiven möglichst eine vertrauenswürdige Quelle und prüfen Sie den verfügbaren Speicherplatz vor dem Entpacken. ArchiveTool befindet sich in der Entwicklung.
 
