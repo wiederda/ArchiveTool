@@ -1,15 +1,16 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use archive_core::{
-    ArchiveEntry, ArchiveFormat, OperationReport, TarCompression, add_to_archive, create_7z,
-    create_tar, create_zip, extract_all, extract_entry, extract_selection, list_entries,
-    remove_entries_from_archive, rename_entry_in_archive, replace_entry_in_archive, test_archive,
+    ArchiveEntry, ArchiveError, ArchiveFormat, OperationReport, TarCompression, add_to_archive,
+    create_7z, create_tar, create_zip, extract_all, extract_entry_with_password,
+    extract_selection, list_entries_with_password, remove_entries_from_archive,
+    rename_entry_in_archive, replace_entry_in_archive, test_archive_with_password,
 };
 use eframe::egui;
 #[cfg(windows)]
@@ -242,7 +243,17 @@ struct CreateArchiveWindow {
     format: CreateFormat,
     inputs: Vec<PathBuf>,
     output: String,
+    password: String,
     error: Option<String>,
+}
+
+/// Abfrage des Passworts für ein verschlüsseltes Archiv.
+#[derive(Default)]
+struct PasswordPrompt {
+    path: PathBuf,
+    password: String,
+    error: Option<String>,
+    clear_nested: bool,
 }
 
 struct EditSession {
@@ -293,6 +304,9 @@ struct ArchiveApp {
     confirm_close_edit: bool,
     allow_close: bool,
     create_archive_window: Option<CreateArchiveWindow>,
+    /// Bekannte Passwörter je Archivpfad, damit erneute Abfragen entfallen.
+    passwords: HashMap<PathBuf, String>,
+    password_prompt: Option<PasswordPrompt>,
     #[cfg(windows)]
     show_explorer_window: bool,
     #[cfg(windows)]
@@ -326,6 +340,8 @@ impl Default for ArchiveApp {
             confirm_close_edit: false,
             allow_close: false,
             create_archive_window: None,
+            passwords: HashMap::new(),
+            password_prompt: None,
             #[cfg(windows)]
             show_explorer_window: false,
             #[cfg(windows)]
@@ -414,13 +430,17 @@ impl ArchiveApp {
         };
     }
 
+    fn archive_password(&self, path: &Path) -> Option<&str> {
+        self.passwords.get(path).map(String::as_str)
+    }
+
     fn open_archive_path(&mut self, path: PathBuf) {
-        if self.load_archive(path) {
+        if self.load_archive(path, true) {
             self.nested_archives.clear();
         }
     }
 
-    fn load_archive(&mut self, path: PathBuf) -> bool {
+    fn load_archive(&mut self, path: PathBuf, clear_nested: bool) -> bool {
         if self
             .edit_session
             .as_ref()
@@ -429,26 +449,131 @@ impl ArchiveApp {
             self.status = "Bitte zuerst die offene Bearbeitung übernehmen oder verwerfen.".into();
             return false;
         }
-        match list_entries(&path) {
+        let password = self.archive_password(&path).map(str::to_string);
+        match list_entries_with_password(&path, password.as_deref()) {
             Ok(entries) => {
-                self.archive_path = Some(path.clone());
-                self.set_entries(entries);
-                self.selection.clear();
-                self.anchor = None;
-                self.search.clear();
-                self.status = format!(
-                    "{} Einträge aus {} geladen",
-                    self.entries.len(),
-                    path.file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("Archiv")
-                );
+                self.finish_archive_open(path, entries);
                 true
+            }
+            Err(ArchiveError::PasswordRequired(_)) | Err(ArchiveError::WrongPassword(_))
+                if clear_nested =>
+            {
+                self.password_prompt = Some(PasswordPrompt {
+                    path,
+                    clear_nested: true,
+                    ..Default::default()
+                });
+                false
             }
             Err(error) => {
                 self.status = format!("Archiv konnte nicht geöffnet werden: {error}");
                 false
             }
+        }
+    }
+
+    fn finish_archive_open(&mut self, path: PathBuf, entries: Vec<ArchiveEntry>) {
+        self.archive_path = Some(path.clone());
+        self.set_entries(entries);
+        self.selection.clear();
+        self.anchor = None;
+        self.search.clear();
+        self.status = format!(
+            "{} Einträge aus {} geladen",
+            self.entries.len(),
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Archiv")
+        );
+    }
+
+    /// Übernimmt ein eingegebenes Passwort und öffnet das Archiv bei Erfolg.
+    fn complete_password_prompt(&mut self) {
+        let Some(prompt) = self.password_prompt.take() else {
+            return;
+        };
+        if prompt.password.is_empty() {
+            self.password_prompt = Some(PasswordPrompt {
+                error: Some("Bitte ein Passwort eingeben.".into()),
+                ..prompt
+            });
+            return;
+        }
+        match list_entries_with_password(&prompt.path, Some(&prompt.password)) {
+            Ok(entries) => {
+                self.passwords
+                    .insert(prompt.path.clone(), prompt.password);
+                if prompt.clear_nested {
+                    self.nested_archives.clear();
+                }
+                self.finish_archive_open(prompt.path, entries);
+            }
+            Err(error) => {
+                self.password_prompt = Some(PasswordPrompt {
+                    error: Some(error.to_string()),
+                    password: String::new(),
+                    ..prompt
+                });
+            }
+        }
+    }
+
+    fn password_prompt_window(&mut self, ctx: &egui::Context) {
+        if self.password_prompt.is_none() {
+            return;
+        }
+        let mut submit = false;
+        let mut cancel = false;
+        let screen = ctx.content_rect();
+        egui::Window::new("Passwort erforderlich")
+            .id(egui::Id::new("password_prompt"))
+            .collapsible(false)
+            .resizable(false)
+            .default_width((screen.width() - 32.0).clamp(220.0, 380.0))
+            .constrain_to(screen)
+            .show(ctx, |ui| {
+                let prompt = self.password_prompt.as_mut().unwrap();
+                let name = prompt
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| prompt.path.display().to_string());
+                ui.label(format!("{name} ist verschlüsselt."));
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut prompt.password)
+                        .password(true)
+                        .hint_text("Passwort")
+                        .desired_width(ui.available_width()),
+                );
+                response.request_focus();
+                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    submit = true;
+                }
+                if let Some(error) = &prompt.error {
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(error)
+                                .color(egui::Color32::from_rgb(0xC4, 0x2B, 0x1C)),
+                        )
+                        .wrap(),
+                    );
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if filled_button(ui, "Öffnen", ACCENT).clicked() {
+                        submit = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if submit {
+            self.complete_password_prompt();
+        }
+        if cancel {
+            self.password_prompt = None;
         }
     }
 
@@ -477,12 +602,17 @@ impl ArchiveApp {
                 return;
             }
         };
-        if let Err(error) = extract_entry(&parent, &name, temp.path()) {
+        if let Err(error) = extract_entry_with_password(
+            &parent,
+            &name,
+            temp.path(),
+            self.archive_password(&parent),
+        ) {
             self.status = format!("Archiv konnte nicht entpackt werden: {error}");
             return;
         }
         let path = temp.path().join(name.replace('\\', "/"));
-        if self.load_archive(path) {
+        if self.load_archive(path, false) {
             self.nested_archives.push(NestedArchive {
                 parent,
                 _temp: temp,
@@ -499,7 +629,7 @@ impl ArchiveApp {
         else {
             return;
         };
-        if self.load_archive(parent) {
+        if self.load_archive(parent, false) {
             self.nested_archives.pop();
             self.update_entry_view();
         }
@@ -681,6 +811,28 @@ impl ArchiveApp {
                     );
                 });
 
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new("Passwort (optional)").strong());
+                ui.add(
+                    egui::TextEdit::singleline(&mut window.password)
+                        .password(true)
+                        .hint_text("Leer lassen für unverschlüsseltes Archiv")
+                        .desired_width(ui.available_width()),
+                );
+                if matches!(window.format, CreateFormat::Tar(_)) && !window.password.is_empty() {
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(
+                                "TAR-Archive unterstützen keine Verschlüsselung. Bitte ZIP oder 7Z wählen.",
+                            )
+                            .weak()
+                            .small(),
+                        )
+                        .wrap(),
+                    );
+                }
+
                 if let Some(error) = &window.error {
                     ui.add_space(6.0);
                     ui.add(
@@ -750,11 +902,15 @@ impl ArchiveApp {
         let inputs = window.inputs.clone();
         let format = window.format;
         let mut output = PathBuf::from(window.output.trim());
+        let password = window.password.clone();
+        let password = (!password.is_empty()).then_some(password);
 
         let error = if inputs.is_empty() {
             Some("Bitte mindestens eine Datei oder einen Ordner hinzufügen.".to_string())
         } else if window.output.trim().is_empty() {
             Some("Bitte einen Zielpfad für das Archiv angeben.".to_string())
+        } else if password.is_some() && matches!(format, CreateFormat::Tar(_)) {
+            Some("TAR-Archive unterstützen keine Passwortverschlüsselung.".to_string())
         } else {
             None
         };
@@ -772,16 +928,19 @@ impl ArchiveApp {
         };
         output = updated;
         let creation = match format {
-            CreateFormat::Zip => create_zip(&output, &inputs),
-            CreateFormat::SevenZip => create_7z(&output, &inputs),
+            CreateFormat::Zip => create_zip(&output, &inputs, password.as_deref()),
+            CreateFormat::SevenZip => create_7z(&output, &inputs, password.as_deref()),
             CreateFormat::Tar(compression) => create_tar(&output, &inputs, compression),
         };
 
         match creation {
-            Ok(()) => match list_entries(&output) {
+            Ok(()) => match list_entries_with_password(&output, password.as_deref()) {
                 Ok(entries) => {
                     self.nested_archives.clear();
                     self.archive_path = Some(output.clone());
+                    if let Some(password) = password {
+                        self.passwords.insert(output.clone(), password);
+                    }
                     self.set_entries(entries);
                     self.selection.clear();
                     self.anchor = None;
@@ -807,7 +966,8 @@ impl ArchiveApp {
         let Some(path) = self.archive_path.clone() else {
             return;
         };
-        match list_entries(&path) {
+        let password = self.archive_password(&path).map(str::to_string);
+        match list_entries_with_password(&path, password.as_deref()) {
             Ok(entries) => {
                 self.set_entries(entries);
                 self.selection.retain(|index| *index < self.entries.len());
@@ -885,10 +1045,11 @@ impl ArchiveApp {
             return;
         };
 
+        let password = self.archive_password(&archive).map(str::to_string);
         let result = if names.is_empty() {
-            extract_all(&archive, &destination)
+            extract_all(&archive, &destination, password.as_deref())
         } else {
-            extract_selection(&archive, &names, &destination)
+            extract_selection(&archive, &names, &destination, password.as_deref())
         };
 
         match result {
@@ -1007,7 +1168,8 @@ impl ArchiveApp {
             self.status = "Bitte zuerst ein Archiv öffnen.".into();
             return;
         };
-        match test_archive(&archive) {
+        let password = self.archive_password(&archive).map(str::to_string);
+        match test_archive_with_password(&archive, password.as_deref()) {
             Ok(report) => self.finish_operation(report, "Geprüft"),
             Err(error) => self.status = format!("Archivprüfung fehlgeschlagen: {error}"),
         }
@@ -1166,12 +1328,14 @@ impl ArchiveApp {
             return;
         }
         let entry_name = entry.name.clone();
+        let password = self.archive_password(&archive).map(str::to_string);
 
         let result = (|| -> Result<(PathBuf, PathBuf), String> {
             let temp_dir = PathBuf::from(
                 create_temp_dir("archivetool-edit-").map_err(|error| error.to_string())?,
             );
-            extract_entry(&archive, &entry_name, &temp_dir).map_err(|error| error.to_string())?;
+            extract_entry_with_password(&archive, &entry_name, &temp_dir, password.as_deref())
+                .map_err(|error| error.to_string())?;
             let relative = PathBuf::from(entry_name.replace('\\', "/"));
             let file_path = temp_dir.join(relative);
             if !file_path.is_file() {
@@ -2234,6 +2398,7 @@ impl eframe::App for ArchiveApp {
         self.report_window(ctx);
         self.edit_session_window(ctx);
         self.create_archive_window(ctx);
+        self.password_prompt_window(ctx);
         #[cfg(windows)]
         self.explorer_window(ctx);
         self.close_edit_warning(ctx);
@@ -2691,9 +2856,9 @@ mod entry_view_tests {
         let source = temp.path().join("note.txt");
         std::fs::write(&source, "hello").unwrap();
         let inner = temp.path().join("inner.zip");
-        archive_core::create_zip(&inner, &[source]).unwrap();
+        archive_core::create_zip(&inner, &[source], None).unwrap();
         let outer = temp.path().join("outer.zip");
-        archive_core::create_zip(&outer, &[inner]).unwrap();
+        archive_core::create_zip(&outer, &[inner], None).unwrap();
 
         let mut app = ArchiveApp::default();
         app.open_archive_path(outer.clone());

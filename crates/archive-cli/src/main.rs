@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use archive_core::{
     ArchiveFormat, OperationReport, TarCompression, add_to_archive, create_7z, create_tar,
-    create_zip, extract_all, extract_selection, list_entries, remove_entries_from_archive,
-    rename_entry_in_archive, replace_entry_in_archive, test_archive,
+    create_zip, extract_all, extract_selection, list_entries_with_password,
+    remove_entries_from_archive, rename_entry_in_archive, replace_entry_in_archive,
+    test_archive_with_password,
 };
 use clap::{Parser, Subcommand};
 
@@ -19,6 +20,9 @@ struct Args {
 enum Command {
     List {
         archive: PathBuf,
+        /// Passwort für verschlüsselte ZIP- und 7z-Archive
+        #[arg(long = "password", short = 'p')]
+        password: Option<String>,
     },
     Extract {
         archive: PathBuf,
@@ -27,11 +31,17 @@ enum Command {
         entries: Vec<String>,
         #[arg(long, default_value = ".")]
         output: PathBuf,
+        /// Passwort für verschlüsselte ZIP- und 7z-Archive
+        #[arg(long = "password", short = 'p')]
+        password: Option<String>,
     },
     Create {
         archive: PathBuf,
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
+        /// Passwort zum Verschlüsseln von ZIP- und 7z-Archiven
+        #[arg(long = "password", short = 'p')]
+        password: Option<String>,
     },
     Add {
         archive: PathBuf,
@@ -64,17 +74,23 @@ enum Command {
     },
     Test {
         archive: PathBuf,
+        /// Passwort für verschlüsselte ZIP- und 7z-Archive
+        #[arg(long = "password", short = 'p')]
+        password: Option<String>,
     },
     Info {
         archive: PathBuf,
+        /// Passwort für verschlüsselte ZIP- und 7z-Archive
+        #[arg(long = "password", short = 'p')]
+        password: Option<String>,
     },
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
     match args.command {
-        Command::List { archive } => {
-            for entry in list_entries(&archive)? {
+        Command::List { archive, password } => {
+            for entry in list_entries_with_password(&archive, password.as_deref())? {
                 let kind = if entry.is_directory { "<DIR>" } else { "     " };
                 println!("{kind} {:>12}  {}", entry.size, entry.name);
             }
@@ -83,24 +99,32 @@ fn main() -> Result<()> {
             archive,
             entries,
             output,
+            password,
         } => {
             let report = if entries.is_empty() {
-                extract_all(&archive, &output)?
+                extract_all(&archive, &output, password.as_deref())?
             } else {
-                extract_selection(&archive, &entries, &output)?
+                extract_selection(&archive, &entries, &output, password.as_deref())?
             };
             finish_report(report, "Extrahiert")?;
         }
-        Command::Create { archive, inputs } => {
+        Command::Create {
+            archive,
+            inputs,
+            password,
+        } => {
             if let Some(compression) = TarCompression::from_path(&archive) {
+                if password.is_some() {
+                    anyhow::bail!("TAR-Archive unterstützen keine Passwortverschlüsselung");
+                }
                 create_tar(&archive, &inputs, compression)?;
             } else {
                 match archive.extension().and_then(|extension| extension.to_str()) {
                     Some(extension) if extension.eq_ignore_ascii_case("7z") => {
-                        create_7z(&archive, &inputs)?
+                        create_7z(&archive, &inputs, password.as_deref())?
                     }
                     Some(extension) if extension.eq_ignore_ascii_case("zip") => {
-                        create_zip(&archive, &inputs)?
+                        create_zip(&archive, &inputs, password.as_deref())?
                     }
                     _ => anyhow::bail!("Zieldatei muss eine ZIP-, 7z- oder TAR-Endung haben"),
                 }
@@ -135,13 +159,13 @@ fn main() -> Result<()> {
             let report = remove_entries_from_archive(&archive, &entries)?;
             println!("Entfernt: {} Einträge", report.removed);
         }
-        Command::Test { archive } => {
-            let report = test_archive(&archive)?;
+        Command::Test { archive, password } => {
+            let report = test_archive_with_password(&archive, password.as_deref())?;
             finish_report(report, "Geprüft")?;
         }
-        Command::Info { archive } => {
+        Command::Info { archive, password } => {
             let format = ArchiveFormat::detect(&archive)?;
-            let entries = list_entries(&archive)?;
+            let entries = list_entries_with_password(&archive, password.as_deref())?;
             let total: u64 = entries.iter().map(|entry| entry.size).sum();
             let compressed: u64 = entries
                 .iter()

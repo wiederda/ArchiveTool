@@ -419,7 +419,7 @@ mod tests {
         assert_eq!(list_entries(&path).unwrap().len(), 1);
         rename_entry_in_archive(&path, "file.txt", "renamed.txt").unwrap();
         let output = temp.path().join("out");
-        assert!(extract_all(&path, &output).unwrap().is_success());
+        assert!(extract_all(&path, &output, None).unwrap().is_success());
         assert_eq!(fs::read(output.join("renamed.txt")).unwrap(), b"abc");
     }
 
@@ -439,11 +439,11 @@ mod tests {
                 )
                 .unwrap();
             } else {
-                create_7z(&archive, std::slice::from_ref(&directory)).unwrap();
+                create_7z(&archive, std::slice::from_ref(&directory), None).unwrap();
             }
             rename_entry_in_archive(&archive, "docs", "notes").unwrap();
             let output = temp.path().join(format!("out-{format}"));
-            assert!(extract_all(&archive, &output).unwrap().is_success());
+            assert!(extract_all(&archive, &output, None).unwrap().is_success());
             assert_eq!(fs::read(output.join("notes/note.txt")).unwrap(), b"note");
             remove_entries_from_archive(&archive, &["notes".into()]).unwrap();
             assert!(list_entries(&archive).unwrap().is_empty());
@@ -473,7 +473,7 @@ mod tests {
             exercise(&archive, &extra, &replacement);
         }
         let archive = temp.path().join("a.7z");
-        create_7z(&archive, std::slice::from_ref(&source)).unwrap();
+        create_7z(&archive, std::slice::from_ref(&source), None).unwrap();
         exercise(&archive, &extra, &replacement);
     }
 
@@ -501,7 +501,7 @@ mod tests {
             1
         );
         let temp = tempfile::tempdir().unwrap();
-        let report = extract_all(archive, temp.path()).unwrap();
+        let report = extract_all(archive, temp.path(), None).unwrap();
         assert!(report.is_success(), "{:?}", report.failures);
         assert_eq!(
             fs::read_to_string(temp.path().join("renamed.txt")).unwrap(),
